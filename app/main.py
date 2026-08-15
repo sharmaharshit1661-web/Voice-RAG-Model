@@ -91,17 +91,21 @@ app.add_middleware(
 
 @app.post("/query/text", response_model=PipelineResult)
 async def text_query(request: TextQueryRequest):
-    """Process a text query through the RAG pipeline."""
+    """Process a text query through the hybrid RAG pipeline."""
     if pipeline is None or not pipeline.store or not pipeline.store.is_ready:
         raise HTTPException(status_code=503, detail="Vector index not loaded. Ingest data first.")
 
-    result = pipeline.query(request.query, top_k=request.top_k or 5)
+    result = pipeline.query(
+        request.query,
+        top_k=request.top_k or 5,
+        language=request.language or "auto",
+    )
     return result
 
 
 @app.post("/query/voice", response_model=PipelineResult)
 async def voice_query(request: VoiceQueryRequest):
-    """Process a base64-encoded audio query through STT + RAG pipeline."""
+    """Process a base64-encoded audio query through STT + hybrid RAG pipeline."""
     if pipeline is None or not pipeline.store or not pipeline.store.is_ready:
         raise HTTPException(status_code=503, detail="Vector index not loaded. Ingest data first.")
 
@@ -113,26 +117,29 @@ async def voice_query(request: VoiceQueryRequest):
     try:
         stt_result = transcribe_audio(
             audio_bytes,
-            language=request.language_hint or "hi-IN",
+            language=request.language_hint or "auto",
         )
     except Exception as e:
         logger.error(f"STT transcription failed: {e}")
         return PipelineResult(
             refused=True,
             refusal_reason=f"Speech transcription failed: {str(e)}",
+            refusal_message=f"Speech transcription failed: {str(e)}",
         )
 
     transcript = stt_result.get("transcript", "").strip()
     if not transcript:
         return PipelineResult(
             refused=True,
-            refusal_reason="No speech detected in audio.",
+            refusal_reason="no_speech",
+            refusal_message="No speech detected in audio. Please try speaking clearly.",
             transcript="",
         )
 
-    result = pipeline.query(transcript)
+    detected_lang = stt_result.get("language_code", request.language_hint or "auto")
+    result = pipeline.query(transcript, language=detected_lang)
     result.transcript = transcript
-    result.language_code = stt_result.get("language_code", "")
+    result.language_code = detected_lang
     return result
 
 
