@@ -17,15 +17,16 @@ async function submitTextQuery(query, language) {
   return res.json()
 }
 
-async function submitVoiceQuery(audioBlob) {
+async function submitVoiceQuery(audioBlob, language = 'hi') {
   const buffer = await audioBlob.arrayBuffer()
   const base64 = btoa(
     new Uint8Array(buffer).reduce((data, byte) => data + String.fromCharCode(byte), '')
   )
+  const langHint = language.includes('-') ? language : `${language}-IN`
   const res = await fetch(`${API_BASE}/query/voice`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ audio_base64: base64 }),
+    body: JSON.stringify({ audio_base64: base64, language_hint: langHint }),
   })
   if (!res.ok) throw new Error(`API error: ${res.status}`)
   return res.json()
@@ -113,7 +114,39 @@ function AudioVisualizer() {
   )
 }
 
-function VoiceInput({ onRecordingComplete, isProcessing }) {
+
+function LanguageSelector({ language, setLanguage, disabled }) {
+  return (
+    <div className="language-selector">
+      <label htmlFor="lang-select">🌐 Language</label>
+      <select
+        id="lang-select"
+        className="lang-select"
+        value={language}
+        onChange={(e) => setLanguage(e.target.value)}
+        disabled={disabled}
+      >
+        <option value="hi">Hindi (हिन्दी)</option>
+        <option value="en">English</option>
+        <option value="ta">Tamil (தமிழ்)</option>
+        <option value="bn">Bengali (বাংলা)</option>
+        <option value="mr">Marathi (मराठी)</option>
+        <option value="gu">Gujarati (ગુજરાતી)</option>
+        <option value="kn">Kannada (ಕನ್ನಡ)</option>
+        <option value="ml">Malayalam (മലയാളം)</option>
+        <option value="te">Telugu (తెలుగు)</option>
+        <option value="pa">Punjabi (ਪੰਜਾਬੀ)</option>
+        <option value="ur">Urdu (اردو)</option>
+        <option value="or">Odia (ଓଡ଼ିଆ)</option>
+        <option value="as">Assamese (অসমীয়া)</option>
+        <option value="ne">Nepali (नेपाली)</option>
+        <option value="sa">Sanskrit (संस्कृतम्)</option>
+      </select>
+    </div>
+  )
+}
+
+function VoiceInput({ onRecordingComplete, isProcessing, language }) {
   const [isRecording, setIsRecording] = useState(false)
   const mediaRecorderRef = useRef(null)
   const chunksRef = useRef([])
@@ -167,7 +200,7 @@ function VoiceInput({ onRecordingComplete, isProcessing }) {
         ) : isRecording ? (
           <span className="recording-text">Recording... Click to stop</span>
         ) : (
-          'Click to start recording your question'
+          `Click to speak your question (${language.toUpperCase()})`
         )}
       </p>
     </div>
@@ -176,12 +209,11 @@ function VoiceInput({ onRecordingComplete, isProcessing }) {
 
 function TextInput({ onSubmit, isProcessing }) {
   const [query, setQuery] = useState('')
-  const [language, setLanguage] = useState('en')
 
   const handleSubmit = (e) => {
     e.preventDefault()
     if (query.trim() && !isProcessing) {
-      onSubmit(query.trim(), language)
+      onSubmit(query.trim())
       setQuery('')
     }
   }
@@ -195,19 +227,6 @@ function TextInput({ onSubmit, isProcessing }) {
 
   return (
     <div className="text-input-area">
-      <div className="language-selector">
-        <label htmlFor="lang-select">Language</label>
-        <select
-          id="lang-select"
-          className="lang-select"
-          value={language}
-          onChange={(e) => setLanguage(e.target.value)}
-        >
-          <option value="en">English</option>
-          <option value="hi">Hindi</option>
-          <option value="ta">Tamil</option>
-        </select>
-      </div>
       <form onSubmit={handleSubmit}>
         <div className="text-input-wrapper">
           <textarea
@@ -215,7 +234,7 @@ function TextInput({ onSubmit, isProcessing }) {
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={handleKeyDown}
-            placeholder="Ask a question... (Enter to send, Shift+Enter for new line)"
+            placeholder="Ask a question from the knowledge base... (Enter to send, Shift+Enter for new line)"
             disabled={isProcessing}
             rows={1}
             id="text-input"
@@ -236,13 +255,13 @@ function TextInput({ onSubmit, isProcessing }) {
 
 function LoadingState({ stage }) {
   const stageMessages = {
-    stt: 'Transcribing audio...',
-    embed: 'Embedding query...',
-    input_guardrail: 'Running safety checks...',
-    retrieval: 'Searching knowledge base...',
-    retrieval_gate: 'Checking confidence...',
-    rerank: 'Reranking results...',
-    generation: 'Generating answer...',
+    stt: 'Transcribing audio via Sarvam AI...',
+    embed: 'Embedding query with FastEmbed ONNX...',
+    input_guardrail: 'Running safety & policy checks...',
+    retrieval: 'Searching LanceDB knowledge base...',
+    retrieval_gate: 'Checking confidence & distance gate...',
+    rerank: 'Reranking candidates...',
+    generation: 'Generating citation-grounded answer with Groq...',
     groundedness_check: 'Verifying groundedness...',
   }
 
@@ -283,7 +302,7 @@ function AnswerCard({ result }) {
     <div className="response-card glass-card answer-card">
       <div className="response-header">
         <span className="icon">✨</span>
-        ANSWER
+        GROUNDED ANSWER
         {result.is_fallback && <span className="meta-tag" style={{ marginLeft: 'auto' }}>fallback model</span>}
       </div>
       <div
@@ -292,7 +311,7 @@ function AnswerCard({ result }) {
       />
       {result.citations && result.citations.length > 0 && (
         <div className="citations-section">
-          <p className="citations-title">📎 Sources</p>
+          <p className="citations-title">📎 Cited Sources</p>
           <div className="citation-list">
             {result.citations.map((cid, i) => (
               <span key={i} className="citation-chip">{cid}</span>
@@ -358,20 +377,22 @@ function LatencyPanel({ latencies }) {
     input_guardrail: 'Input Guardrail',
     retrieval: 'Hybrid Retrieval',
     retrieval_gate: 'Confidence Gate',
+    distance_gate: 'Distance Gate',
     rerank: 'Cross-Encoder Rerank',
     generation: 'LLM Generation',
+    groundedness: 'Groundedness Check',
     groundedness_check: 'Groundedness Check',
   }
 
   const stageOrder = [
     'stt', 'embed', 'input_guardrail', 'retrieval',
-    'retrieval_gate', 'rerank', 'generation', 'groundedness_check'
+    'distance_gate', 'retrieval_gate', 'rerank', 'generation', 'groundedness', 'groundedness_check'
   ]
 
   const orderedStages = stageOrder.filter((s) => s in latencies)
   // Add any stages not in the predefined order
   Object.keys(latencies).forEach((s) => {
-    if (!orderedStages.includes(s)) orderedStages.push(s)
+    if (!orderedStages.includes(s) && s !== 'total') orderedStages.push(s)
   })
 
   return (
@@ -452,15 +473,48 @@ function ConfigPanel({ config }) {
   )
 }
 
-function EmptyState() {
+const SAMPLE_QUERIES = [
+  { text: "मैनहट्टन परियोजना क्या है?", lang: "hi", label: "मैनहट्टन परियोजना" },
+  { text: "पुनर्स्थापनात्मक न्याय का परिचय दीजिए।", lang: "hi", label: "पुनर्स्थापनात्मक न्याय" },
+  { text: "परमाणु युग की शुरुआत कब और कहाँ हुई थी?", lang: "hi", label: "पहला परमाणु परीक्षण" },
+  { text: "हैनफोर्ड को बी रिएक्टर स्थल के रूप में क्यों चुना गया था?", lang: "hi", label: "हैनफोर्ड चयन" },
+  { text: "साइरीन किस देश का प्राचीन शहर था?", lang: "hi", label: "साइरीन शहर" },
+]
+
+function SampleQueries({ onSelect, isProcessing }) {
+  return (
+    <div style={{ marginTop: '1rem' }}>
+      <p style={{ fontSize: '0.8rem', color: 'var(--text-muted)', marginBottom: '0.5rem' }}>
+        💡 Try sample questions from the ingested MSMARCO-XI knowledge base:
+      </p>
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem' }}>
+        {SAMPLE_QUERIES.map((q, idx) => (
+          <button
+            key={idx}
+            type="button"
+            className="meta-tag"
+            style={{ cursor: isProcessing ? 'not-allowed' : 'pointer', background: 'rgba(255,255,255,0.07)', border: '1px solid rgba(255,255,255,0.15)', padding: '0.35rem 0.75rem', borderRadius: '20px', color: '#e2e8f0', fontSize: '0.82rem' }}
+            onClick={() => onSelect(q.text, q.lang)}
+            disabled={isProcessing}
+          >
+            {q.label} →
+          </button>
+        ))}
+      </div>
+    </div>
+  )
+}
+
+function EmptyState({ onSelectSample }) {
   return (
     <div className="empty-state">
       <div className="empty-icon">🔍</div>
       <h2 className="empty-title">Ready to answer your questions</h2>
       <p className="empty-description">
         Use voice input or type your question below. The system will search through
-        the MSMARCO-XI knowledge base and provide grounded, cited answers.
+        the 10,700 indexed passages in LanceDB and provide grounded, cited answers.
       </p>
+      <SampleQueries onSelect={onSelectSample} />
     </div>
   )
 }
@@ -471,6 +525,7 @@ function EmptyState() {
 
 function App() {
   const [inputMode, setInputMode] = useState('text')
+  const [selectedLanguage, setSelectedLanguage] = useState('hi')
   const [isProcessing, setIsProcessing] = useState(false)
   const [result, setResult] = useState(null)
   const [error, setError] = useState(null)
@@ -491,14 +546,13 @@ function App() {
     return () => clearInterval(interval)
   }, [])
 
-  const handleTextSubmit = async (query, language) => {
+  const handleTextSubmit = async (query, language = selectedLanguage) => {
     setIsProcessing(true)
     setError(null)
     setResult(null)
     setProcessingStage('embed')
 
     try {
-      // Simulate stage progression
       const stages = ['embed', 'input_guardrail', 'retrieval', 'rerank', 'generation', 'groundedness_check']
       let stageIdx = 0
       const stageInterval = setInterval(() => {
@@ -535,7 +589,7 @@ function App() {
         }
       }, 800)
 
-      const res = await submitVoiceQuery(audioBlob)
+      const res = await submitVoiceQuery(audioBlob, selectedLanguage)
       clearInterval(stageInterval)
       setResult(res)
     } catch (err) {
@@ -553,17 +607,29 @@ function App() {
 
       <main className="app-main">
         <div className="query-section">
-          <InputModeToggle mode={inputMode} setMode={setInputMode} />
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem' }}>
+            <InputModeToggle mode={inputMode} setMode={setInputMode} />
+            <LanguageSelector
+              language={selectedLanguage}
+              setLanguage={setSelectedLanguage}
+              disabled={isProcessing}
+            />
+          </div>
 
-          <div className="glass-card" style={{ padding: 'var(--space-lg)' }}>
+          <div className="glass-card" style={{ padding: 'var(--space-lg)', marginTop: '0.75rem' }}>
             {inputMode === 'voice' ? (
               <VoiceInput
                 onRecordingComplete={handleVoiceSubmit}
                 isProcessing={isProcessing}
+                language={selectedLanguage}
               />
             ) : (
               <TextInput onSubmit={handleTextSubmit} isProcessing={isProcessing} />
             )}
+            <SampleQueries onSelect={(q, lang) => {
+              setSelectedLanguage(lang)
+              handleTextSubmit(q, lang)
+            }} isProcessing={isProcessing} />
           </div>
 
           <div className="response-area">
@@ -582,7 +648,12 @@ function App() {
 
             {result && !result.refused && result.answer && <AnswerCard result={result} />}
 
-            {!result && !error && !isProcessing && <EmptyState />}
+            {!result && !error && !isProcessing && (
+              <EmptyState onSelectSample={(q, lang) => {
+                setSelectedLanguage(lang)
+                handleTextSubmit(q, lang)
+              }} />
+            )}
           </div>
         </div>
 
@@ -596,3 +667,4 @@ function App() {
 }
 
 export default App
+
