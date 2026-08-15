@@ -14,6 +14,7 @@ from __future__ import annotations
 import base64
 import logging
 import os
+import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -114,6 +115,7 @@ async def voice_query(request: VoiceQueryRequest):
     except Exception:
         raise HTTPException(status_code=400, detail="Invalid base64 audio data")
 
+    t_stt = time.perf_counter()
     try:
         stt_result = transcribe_audio(
             audio_bytes,
@@ -126,6 +128,7 @@ async def voice_query(request: VoiceQueryRequest):
             refusal_reason=f"Speech transcription failed: {str(e)}",
             refusal_message=f"Speech transcription failed: {str(e)}",
         )
+    stt_latency_ms = (time.perf_counter() - t_stt) * 1000
 
     transcript = stt_result.get("transcript", "").strip()
     if not transcript:
@@ -134,12 +137,15 @@ async def voice_query(request: VoiceQueryRequest):
             refusal_reason="no_speech",
             refusal_message="No speech detected in audio. Please try speaking clearly.",
             transcript="",
+            latencies={"stt": stt_latency_ms, "total": stt_latency_ms},
         )
 
     detected_lang = stt_result.get("language_code", request.language_hint or "auto")
     result = pipeline.query(transcript, language=detected_lang)
     result.transcript = transcript
     result.language_code = detected_lang
+    result.latencies["stt"] = stt_latency_ms
+    result.latencies["total"] = sum(v for k, v in result.latencies.items() if k != "total")
     return result
 
 
@@ -188,3 +194,11 @@ async def stats():
             "sample_count": len(pipeline.tracker.records[stage]),
         }
     return summary
+
+
+# Mount built frontend static files (for unified production deployment)
+frontend_dist = Path(__file__).parent.parent / "frontend" / "dist"
+if frontend_dist.exists() and (frontend_dist / "index.html").exists():
+    from fastapi.staticfiles import StaticFiles
+    app.mount("/", StaticFiles(directory=str(frontend_dist), html=True), name="frontend")
+    logger.info(f"Mounted frontend from {frontend_dist}")
