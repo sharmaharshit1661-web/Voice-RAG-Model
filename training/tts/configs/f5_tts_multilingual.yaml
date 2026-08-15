@@ -1,0 +1,42 @@
+# ==============================================================================
+# f5_tts_multilingual.yaml — Config for Multilingual Flow-Matching TTS Training
+# ==============================================================================
+
+model:
+  name: "F5-TTS"
+  backbone: "DiT" # Diffusion Transformer
+  dim: 1024
+  depth: 22
+  heads: 16
+  ff_mult: 2
+  text_dim: 512
+  conv_layers: 4
+  checkpoint_pretrained: "SWivid/F5-TTS"
+
+audio:
+  sample_rate: 24000
+  n_fft: 1024
+  hop_length: 256
+  win_length: 1024
+  n_mels: 100
+  target_rms: 0.1
+
+dataset:
+  train_manifest: "data/training/tts_train.jsonl"
+  val_manifest: "data/training/tts_val.jsonl"
+  languages: ["en", "hi", "ta", "te", "bn", "mr"]
+  max_text_len: 300
+  max_audio_duration_sec: 15.0
+
+training:
+  batch_size_per_gpu: 8
+  gradient_accumulation_steps: 2
+  learning_rate: 1.0e-4
+  warmup_steps: 1000
+  max_steps: 50000
+  save_step_interval: 2000
+  eval_step_interval: 1000
+  mixed_precision: "fp16" # "fp16" or "bf16" or "no"
+  output_dir: "checkpoints/f5_tts_multilingual"
+  log_every_n_steps: 50
+  use_wandb: false

@@ -1,0 +1,27 @@
+# ==============================================================================
+# seamless_m4t_s2st.yaml — Config for Multilingual Speech-to-Speech Translation
+# ==============================================================================
+
+model:
+  name: "seamless_m4t_v2_large" # or "seamless_m4t_medium"
+  task: "s2st" # Speech-to-Speech Translation (S2ST)
+  vocoder_name: "vocoder_v2"
+  checkpoint: "facebook/seamless-m4t-v2-large"
+
+audio:
+  input_sample_rate: 16000
+  output_sample_rate: 16000 # or 24000 depending on vocoder
+
+dataset:
+  train_manifest: "data/training/s2st_train.jsonl"
+  val_manifest: "data/training/s2st_val.jsonl"
+  source_languages: ["hi", "ta", "te", "en"]
+  target_languages: ["en", "hi", "ta", "te"]
+
+training:
+  batch_size: 4
+  learning_rate: 5.0e-5
+  warmup_steps: 500
+  max_epochs: 20
+  checkpoint_dir: "checkpoints/seamless_m4t_s2st"
+  eval_every_n_epochs: 1

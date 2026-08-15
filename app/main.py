@@ -1,0 +1,183 @@
+"""
+FastAPI entrypoint — serves the Voice-Enabled RAG pipeline.
+
+Endpoints:
+- POST /query/voice   — audio input (base64-encoded)
+- POST /query/text    — text input (bypasses STT)
+- GET  /health        — health check
+- GET  /config        — current system configuration
+- GET  /stats         — latency percentiles analytics
+"""
+
+from __future__ import annotations
+
+import base64
+import logging
+import os
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+from fastapi import FastAPI, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
+from pydantic import BaseModel
+from typing import Optional
+
+from rag_pipeline import RAGPipeline, transcribe_audio, PipelineResult
+
+# Configure logging
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s [%(name)s] %(levelname)s: %(message)s",
+    datefmt="%Y-%m-%d %H:%M:%S",
+)
+logger = logging.getLogger("rag_api")
+
+# Global pipeline instance
+pipeline: RAGPipeline | None = None
+
+
+class VoiceQueryRequest(BaseModel):
+    audio_base64: str
+    language_hint: Optional[str] = "hi-IN"
+
+
+class TextQueryRequest(BaseModel):
+    query: str
+    language: Optional[str] = "hi"
+    top_k: Optional[int] = 5
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    """Startup: initialize vector store and warm up FastEmbed ONNX model."""
+    global pipeline
+
+    logger.info("=" * 60)
+    logger.info("Voice-Enabled RAG System — Starting up API Server")
+    logger.info("=" * 60)
+
+    db_path = os.getenv("LANCEDB_PATH", "./data/lancedb")
+    distance_threshold = float(os.getenv("VECTOR_DISTANCE_THRESHOLD", "0.65"))
+
+    pipeline = RAGPipeline(db_path=db_path, distance_threshold=distance_threshold)
+    pipeline.init_store()
+
+    if pipeline.store and pipeline.store.is_ready:
+        logger.info(f"LanceDB vector store ready with {pipeline.store._table.count_rows()} chunks")
+    else:
+        logger.warning("LanceDB vector store has no data. Run 'python rag_pipeline.py --ingest' first.")
+
+    logger.info("API Startup complete.")
+    yield
+    logger.info("Shutting down API Server.")
+
+
+app = FastAPI(
+    title="Production Voice-Enabled RAG API",
+    description="Sub-200ms Voice-in → Grounded Cited Answer-out pipeline with FastEmbed ONNX, LanceDB, Groq Llama-3.3-70b, Sarvam AI STT, and multi-layered guardrails.",
+    version="2.0.0",
+    lifespan=lifespan,
+)
+
+# Enable CORS for frontend
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+
+@app.post("/query/text", response_model=PipelineResult)
+async def text_query(request: TextQueryRequest):
+    """Process a text query through the RAG pipeline."""
+    if pipeline is None or not pipeline.store or not pipeline.store.is_ready:
+        raise HTTPException(status_code=503, detail="Vector index not loaded. Ingest data first.")
+
+    result = pipeline.query(request.query, top_k=request.top_k or 5)
+    return result
+
+
+@app.post("/query/voice", response_model=PipelineResult)
+async def voice_query(request: VoiceQueryRequest):
+    """Process a base64-encoded audio query through STT + RAG pipeline."""
+    if pipeline is None or not pipeline.store or not pipeline.store.is_ready:
+        raise HTTPException(status_code=503, detail="Vector index not loaded. Ingest data first.")
+
+    try:
+        audio_bytes = base64.b64decode(request.audio_base64)
+    except Exception:
+        raise HTTPException(status_code=400, detail="Invalid base64 audio data")
+
+    try:
+        stt_result = transcribe_audio(
+            audio_bytes,
+            language=request.language_hint or "hi-IN",
+        )
+    except Exception as e:
+        logger.error(f"STT transcription failed: {e}")
+        return PipelineResult(
+            refused=True,
+            refusal_reason=f"Speech transcription failed: {str(e)}",
+        )
+
+    transcript = stt_result.get("transcript", "").strip()
+    if not transcript:
+        return PipelineResult(
+            refused=True,
+            refusal_reason="No speech detected in audio.",
+            transcript="",
+        )
+
+    result = pipeline.query(transcript)
+    result.transcript = transcript
+    result.language_code = stt_result.get("language_code", "")
+    return result
+
+
+@app.get("/health")
+async def health():
+    """Health check endpoint for Docker / Kubernetes / Cloud monitoring."""
+    index_ready = pipeline is not None and pipeline.store is not None and pipeline.store.is_ready
+    row_count = pipeline.store._table.count_rows() if index_ready else 0
+
+    return {
+        "status": "healthy" if index_ready else "degraded",
+        "index_ready": index_ready,
+        "index_loaded": index_ready,
+        "indexed_chunks": row_count,
+        "embedding_model": os.getenv("EMBEDDING_MODEL", "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"),
+        "generation_model": os.getenv("GENERATION_MODEL", "llama-3.3-70b-versatile"),
+    }
+
+
+@app.get("/config")
+async def config():
+    """Return non-secret system configuration."""
+    return {
+        "embedding_model": os.getenv("EMBEDDING_MODEL"),
+        "generation_model": os.getenv("GENERATION_MODEL"),
+        "reranker_model": os.getenv("RERANKER_MODEL", "BAAI/bge-reranker-base"),
+        "active_chunking_strategy": os.getenv("ACTIVE_CHUNKING_STRATEGY", "sentence_window"),
+        "retrieval_top_k": int(os.getenv("RETRIEVAL_TOP_K", "20")),
+        "rerank_top_k": int(os.getenv("RERANK_TOP_K", "5")),
+        "vector_distance_threshold": float(os.getenv("VECTOR_DISTANCE_THRESHOLD", "0.65")),
+        "stt_model": os.getenv("SARVAM_STT_MODEL", "saaras:v3"),
+        "target_languages": ["hi", "ta", "bn", "mr", "gu", "kn", "ml", "ne", "or", "pa", "sa", "te", "ur", "as"],
+    }
+
+
+@app.get("/stats")
+async def stats():
+    """Return live P50, P70, P100 latency analytics."""
+    if pipeline is None:
+        return {}
+
+    summary = {}
+    for stage in pipeline.tracker.records:
+        summary[stage] = {
+            "percentiles": pipeline.tracker.get_percentiles(stage),
+            "sample_count": len(pipeline.tracker.records[stage]),
+        }
+    return summary

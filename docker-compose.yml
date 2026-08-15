@@ -1,0 +1,23 @@
+version: '3.8'
+
+services:
+  rag-api:
+    build: .
+    container_name: voice-rag-api
+    restart: unless-stopped
+    ports:
+      - "8000:8000"
+    environment:
+      - SARVAM_API_KEY=${SARVAM_API_KEY}
+      - GROQ_API_KEY=${GROQ_API_KEY}
+      - GENERATION_MODEL=llama-3.3-70b-versatile
+      - EMBEDDING_MODEL=sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2
+      - VECTOR_DISTANCE_THRESHOLD=0.65
+      - LANCEDB_PATH=./data/lancedb
+    volumes:
+      - ./data:/app/data
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3

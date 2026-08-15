@@ -1,0 +1,36 @@
+# ==============================================================================
+# matcha_indic.yaml — Config for Fast Matcha-TTS (ODE) Indic Training
+# ==============================================================================
+
+model:
+  name: "Matcha-TTS"
+  encoder:
+    encoder_type: "rel_fft"
+    encoder_params:
+      n_feats: 80
+      n_layers: 6
+      n_heads: 2
+  decoder:
+    decoder_type: "cfm" # Conditional Flow Matching
+    channels: [256, 256]
+    n_blocks: 2
+
+audio:
+  sample_rate: 22050
+  n_fft: 1024
+  hop_length: 256
+  win_length: 1024
+  n_mels: 80
+  vocoder: "vocos" # or "hifigan"
+
+dataset:
+  train_manifest: "data/training/matcha_indic_train.jsonl"
+  val_manifest: "data/training/matcha_indic_val.jsonl"
+  languages: ["hi", "ta", "te", "en"]
+
+training:
+  batch_size: 16
+  learning_rate: 1.0e-4
+  epochs: 100
+  checkpoint_dir: "checkpoints/matcha_indic"
+  save_every_epoch: 5
