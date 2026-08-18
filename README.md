@@ -1,4 +1,4 @@
-# 🎙️ EchoRAG — #RAGInGoa
+# 🎙️ EchoRAG — #RAGInGoaa
 
 > **A Production-Grade, Sub-200ms Voice-In → Grounded Cited Answer-Out RAG System supporting 15 Indic Languages and English.**
 
