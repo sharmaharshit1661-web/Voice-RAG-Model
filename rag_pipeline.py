@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import concurrent.futures
 import json
 import logging
 import os
@@ -1131,6 +1132,7 @@ class RAGPipeline:
         self.cache = QueryCache(maxsize=500)
         self.store: Optional[VectorStore] = None
         self._db_path = db_path
+        self._executor = concurrent.futures.ThreadPoolExecutor(max_workers=4)
 
     def init_store(self):
         """Initialize the vector store (lazy loading)."""
@@ -1226,10 +1228,15 @@ class RAGPipeline:
         request_id = str(uuid.uuid4())[:8]
         latencies = {}
 
-        # --- Input Guardrail (Safety / Injection Check) ---
-        t0 = time.perf_counter()
-        passed, reason = self.guardrails.check_input(query_text)
-        latencies["input_guardrail"] = (time.perf_counter() - t0) * 1000
+        # --- Parallel Speculative Execution: Run Guardrails & Embedding Simultaneously ---
+        t_parallel_0 = time.perf_counter()
+        f_guard = self._executor.submit(self.guardrails.check_input, query_text)
+        f_embed = self._executor.submit(
+            self.store.embed_query, query_text
+        ) if (self.store and self.store.is_ready) else None
+
+        passed, reason = f_guard.result()
+        latencies["input_guardrail"] = (time.perf_counter() - t_parallel_0) * 1000
         self.tracker.record("input_guardrail", latencies["input_guardrail"])
 
         if not passed:
@@ -1244,12 +1251,8 @@ class RAGPipeline:
                 latencies=latencies,
             )
 
-        # --- Embedding (separated from search for instrumentation) ---
-        t0 = time.perf_counter()
-        query_embedding = None
-        if self.store and self.store.is_ready:
-            query_embedding = self.store.embed_query(query_text)
-        latencies["embedding"] = (time.perf_counter() - t0) * 1000
+        query_embedding = f_embed.result() if f_embed else None
+        latencies["embedding"] = (time.perf_counter() - t_parallel_0) * 1000
         self.tracker.record("embedding", latencies["embedding"])
 
         # --- Vector Search (pure LanceDB search, no embedding) ---
