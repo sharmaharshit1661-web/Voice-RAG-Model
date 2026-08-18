@@ -29,8 +29,14 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt uvicorn
 
-# Pre-download FastEmbed ONNX model during image build so runtime never spikes RAM or downloads from HF
-RUN python -c "from fastembed import TextEmbedding; TextEmbedding(model_name='sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2')"
+# Configure offline caching paths
+ENV FASTEMBED_CACHE_PATH=/app/models/fastembed_cache
+ENV HF_HOME=/app/models/hf_home
+ENV HF_HUB_OFFLINE=1
+
+# Pre-download FastEmbed ONNX model directly into /app/models/fastembed_cache during image build
+RUN mkdir -p /app/models/fastembed_cache /app/models/hf_home && \
+    python -c "from fastembed import TextEmbedding; TextEmbedding(model_name='sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2', cache_dir='/app/models/fastembed_cache')"
 
 # Copy backend source code & LanceDB vector store data
 COPY . .

@@ -23,3 +23,7 @@ services:
         value: "0.65"
       - key: LANCEDB_PATH
         value: ./data/lancedb
+      - key: FASTEMBED_CACHE_PATH
+        value: /app/models/fastembed_cache
+      - key: HF_HUB_OFFLINE
+        value: "1"
