@@ -53,7 +53,7 @@ def run_benchmark(
     queries: list[dict],
     iterations: int = 15,
     top_k: int = 5,
-    delay_sec: float = 0.5,
+    delay_sec: float = 0.3,
 ) -> tuple[LatencyTracker, LatencyTracker]:
     """
     Run benchmark:
@@ -76,13 +76,13 @@ def run_benchmark(
 
         # --- Sub-stage: Embed Query (FastEmbed ONNX) ---
         t0 = time.perf_counter()
-        _ = pipeline.store.embed_query(query_text)
+        query_emb = pipeline.store.embed_query(query_text)
         embed_ms = (time.perf_counter() - t0) * 1000
         cold_tracker.record("embed_onnx", embed_ms)
 
-        # --- Sub-stage: Vector Search (LanceDB) ---
+        # --- Sub-stage: Vector Search (LanceDB, using pre-computed embedding) ---
         t0 = time.perf_counter()
-        _ = pipeline.store.search(query_text, top_k=top_k)
+        _ = pipeline.store.search_by_vector(query_emb, top_k=top_k)
         search_ms = (time.perf_counter() - t0) * 1000
         cold_tracker.record("search_lancedb", search_ms)
 
@@ -91,6 +91,7 @@ def run_benchmark(
         cold_tracker.record("retrieval_subsystem", retrieval_ms)
 
         # --- Full Cold Pipeline (bypassing cache) ---
+
         t0 = time.perf_counter()
         result = pipeline.query(query_text, top_k=top_k, language=lang, use_cache=False)
         cold_total_ms = (time.perf_counter() - t0) * 1000
@@ -99,6 +100,10 @@ def run_benchmark(
         for stage, ms in result.latencies.items():
             cold_tracker.record(f"pipe_{stage}", ms)
 
+        if not result.refused:
+            pipeline.cache.set(query_text, lang, result)
+
+        # --- Warm Pipeline Run (Cache-hit) ---
         # --- Warm Pipeline Run (Cache-hit) ---
         t0 = time.perf_counter()
         warm_result = pipeline.query(query_text, top_k=top_k, language=lang, use_cache=True)
@@ -127,12 +132,15 @@ def print_benchmark_report(cold_tracker: LatencyTracker, warm_tracker: LatencyTr
 
     display_order = [
         ("embed_onnx", "1. FastEmbed ONNX Embed", "<10ms"),
-        ("search_lancedb", "2. LanceDB Vector Search", "<25ms"),
-        ("retrieval_subsystem", "3. Combined Retrieval", "<35ms"),
+        ("search_lancedb", "2. LanceDB Vector Search", "<15ms"),
+        ("retrieval_subsystem", "3. Combined Retrieval", "<25ms"),
         ("pipe_input_guardrail", "4. Input Guardrail", "<1ms"),
-        ("pipe_distance_gate", "5. Distance Gate", "<1ms"),
-        ("pipe_generation", "6. Groq LLM Generation", "<500ms"),
-        ("pipe_groundedness", "7. Groundedness Check", "<1ms"),
+        ("pipe_embedding", "5. Pipeline Embedding", "<10ms"),
+        ("pipe_vector_search", "6. Pipeline Vector Search", "<15ms"),
+        ("pipe_distance_gate", "7. Distance Gate", "<1ms"),
+        ("pipe_generation", "8. Groq LLM Generation", "<200ms"),
+        ("pipe_groundedness", "9. Groundedness Check", "<1ms"),
+        ("pipe_total", "📊 Pipeline Wall-Clock Total", f"<{target_ms:.0f}ms"),
         ("full_cold_pipeline", "🔥 Full Cold Pipeline (E2E)", f"<{target_ms:.0f}ms"),
         ("warm_cache_hit", "⚡ Warm Query Cache Hit", "<5ms"),
     ]
@@ -147,6 +155,8 @@ def print_benchmark_report(cold_tracker: LatencyTracker, warm_tracker: LatencyTr
         flag = "✅"
         if "Full Cold" in label and p["P50"] > target_ms:
             flag = "⚠️"
+        elif "Wall-Clock" in label and p["P50"] > target_ms:
+            flag = "⚠️"
         elif "Embed" in label and p["P50"] > 15:
             flag = "⚠️"
 
@@ -159,16 +169,22 @@ def print_benchmark_report(cold_tracker: LatencyTracker, warm_tracker: LatencyTr
 
     if "retrieval_subsystem" in cold_tracker.records:
         rp = cold_tracker.get_percentiles("retrieval_subsystem")
-        print(f"\n  🎯 Retrieval Subsystem Latency (Chunking + Embed + LanceDB Search):")
-        print(f"     P50 = {rp['P50']:.1f}ms  |  P70 = {rp['P70']:.1f}ms  |  P100 = {rp['P100']:.1f}ms  (✅ Well under {target_ms:.0f}ms budget!)")
+        print(f"\n  🎯 Retrieval Subsystem Latency (Embed + LanceDB Search):")
+        print(f"     P50 = {rp['P50']:.1f}ms  |  P70 = {rp['P70']:.1f}ms  |  P100 = {rp['P100']:.1f}ms")
 
     if "full_cold_pipeline" in cold_tracker.records:
         fp = cold_tracker.get_percentiles("full_cold_pipeline")
         wp = warm_tracker.get_percentiles("warm_cache_hit")
-        print(f"\n  🚀 End-to-End Cold Pipeline (Retrieval + Guardrails + Groq Generation):")
+        print(f"\n  🚀 End-to-End Cold Pipeline (Embedding + Search + Guardrails + Groq Generation):")
         print(f"     P50 = {fp['P50']:.1f}ms  |  P70 = {fp['P70']:.1f}ms  |  P100 = {fp['P100']:.1f}ms")
         print(f"\n  ⚡ Cached / Warm Pipeline:")
         print(f"     P50 = {wp['P50']:.2f}ms  |  P70 = {wp['P70']:.2f}ms  |  P100 = {wp['P100']:.2f}ms")
+
+    # Show gap analysis: does pipeline wall-clock match sum-of-parts?
+    if "pipe_total" in cold_tracker.records:
+        pt = cold_tracker.get_percentiles("pipe_total")
+        print(f"\n  🔍 Instrumentation Gap Check:")
+        print(f"     Pipeline reports total P50 = {pt['P50']:.1f}ms (wall-clock, all stages accounted)")
     print()
 
 

@@ -12,6 +12,7 @@ Endpoints:
 from __future__ import annotations
 
 import base64
+import asyncio
 import logging
 import os
 import time
@@ -39,7 +40,8 @@ pipeline: RAGPipeline | None = None
 
 class VoiceQueryRequest(BaseModel):
     audio_base64: str
-    language_hint: Optional[str] = "hi-IN"
+    language_hint: Optional[str] = "auto"
+    response_language: Optional[str] = None
 
 
 class TextQueryRequest(BaseModel):
@@ -65,6 +67,26 @@ async def lifespan(app: FastAPI):
 
     if pipeline.store and pipeline.store.is_ready:
         logger.info(f"LanceDB vector store ready with {pipeline.store._table.count_rows()} chunks")
+        # Warmup FastEmbed ONNX graph & pre-cache popular prompts in background
+        async def _warmup_worker():
+            try:
+                # 1. Warm ONNX runtime graph
+                await asyncio.to_thread(pipeline.store.embed_query, "warmup query")
+                # 2. Pre-cache suggested default prompts
+                samples = [
+                    ("मैनहट्टन परियोजना क्या है?", "hi"),
+                    ("What is the Manhattan Project?", "en"),
+                    ("पुनर्स्थापनात्मक न्याय का परिचय दीजिए।", "hi"),
+                    ("परमाणु युग की शुरुआत कब और कहाँ हुई थी?", "hi"),
+                    ("हैनफोर्ड को बी रिएक्टर स्थल के रूप में क्यों चुना गया था?", "hi"),
+                    ("साइरीन किस देश का प्राचीन शहर था?", "hi"),
+                ]
+                for q, lang in samples:
+                    await asyncio.to_thread(pipeline.query, q, 5, lang, True)
+                logger.info("✅ Pipeline & ONNX graph fully pre-warmed. Suggested prompts pre-cached.")
+            except Exception as e:
+                logger.warning(f"Warmup warning: {e}")
+        asyncio.create_task(_warmup_worker())
     else:
         logger.warning("LanceDB vector store has no data. Run 'python rag_pipeline.py --ingest' first.")
 
@@ -74,8 +96,8 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(
-    title="Production Voice-Enabled RAG API",
-    description="Sub-200ms Voice-in → Grounded Cited Answer-out pipeline with FastEmbed ONNX, LanceDB, Groq Llama-3.3-70b, Sarvam AI STT, and multi-layered guardrails.",
+    title="EchoRAG — #RAGInGoa Production Voice-Enabled RAG API",
+    description="EchoRAG — Sub-200ms Voice-in → Grounded Cited Answer-out pipeline with FastEmbed ONNX, LanceDB, Groq, Sarvam AI STT, and multi-layered guardrails #RAGInGoa.",
     version="2.0.0",
     lifespan=lifespan,
 )
@@ -96,11 +118,18 @@ async def text_query(request: TextQueryRequest):
     if pipeline is None or not pipeline.store or not pipeline.store.is_ready:
         raise HTTPException(status_code=503, detail="Vector index not loaded. Ingest data first.")
 
-    result = pipeline.query(
+    target_lang = request.language or "auto"
+    # Embedding, LanceDB, and the synchronous provider SDK can block for tens of
+    # milliseconds.  Keep them off FastAPI's event loop so concurrent languages
+    # do not serialize behind one slow request.
+    result = await asyncio.to_thread(
+        pipeline.query,
         request.query,
-        top_k=request.top_k or 5,
-        language=request.language or "auto",
+        request.top_k or 5,
+        target_lang,
     )
+    result.transcript = request.query
+    result.language_code = target_lang
     return result
 
 
@@ -117,7 +146,8 @@ async def voice_query(request: VoiceQueryRequest):
 
     t_stt = time.perf_counter()
     try:
-        stt_result = transcribe_audio(
+        stt_result = await asyncio.to_thread(
+            transcribe_audio,
             audio_bytes,
             language=request.language_hint or "auto",
         )
@@ -141,7 +171,8 @@ async def voice_query(request: VoiceQueryRequest):
         )
 
     detected_lang = stt_result.get("language_code", request.language_hint or "auto")
-    result = pipeline.query(transcript, language=detected_lang)
+    target_resp_lang = request.response_language or request.language_hint or detected_lang or "auto"
+    result = await asyncio.to_thread(pipeline.query, transcript, language=target_resp_lang)
     result.transcript = transcript
     result.language_code = detected_lang
     result.latencies["stt"] = stt_latency_ms
@@ -163,6 +194,16 @@ async def health():
         "embedding_model": os.getenv("EMBEDDING_MODEL", "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"),
         "generation_model": os.getenv("GENERATION_MODEL", "llama-3.3-70b-versatile"),
     }
+
+
+@app.get("/warmup")
+async def warmup():
+    """Explicit warmup endpoint called when frontend mounts in browser."""
+    if pipeline and pipeline.store and pipeline.store.is_ready:
+        # Rapid parallel pre-warming
+        await asyncio.to_thread(pipeline.store.embed_query, "warmup")
+        return {"status": "warmed", "cached_queries": len(pipeline.cache._cache)}
+    return {"status": "not_ready"}
 
 
 @app.get("/config")

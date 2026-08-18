@@ -17,13 +17,14 @@ class Settings(BaseSettings):
     """Application settings loaded from environment variables."""
 
     # --- API Keys ---
+    mercury_api_key: str = Field(default="", description="Inception Labs Mercury 2 API key")
     sarvam_api_key: str = Field(default="", description="Sarvam AI API subscription key")
     groq_api_key: str = Field(default="", description="Groq API key for LLM generation")
 
     # --- Model Configuration ---
     embedding_model: str = Field(default="intfloat/multilingual-e5-base")
     reranker_model: str = Field(default="BAAI/bge-reranker-base")
-    generation_model: str = Field(default="llama-3.1-70b-versatile")
+    generation_model: str = Field(default="mercury-2")
 
     # --- Retrieval Configuration ---
     retrieval_top_k: int = Field(default=20, description="Top-K candidates from dense/sparse search before fusion")

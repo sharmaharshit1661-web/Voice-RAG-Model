@@ -16,6 +16,7 @@ import logging
 import time
 import uuid
 from contextlib import contextmanager
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Optional, Callable, Awaitable
 
@@ -40,6 +41,15 @@ from app.guardrails.output_guardrail import OutputGuardrail
 from app.config import get_settings
 
 logger = logging.getLogger(__name__)
+
+
+@dataclass
+class _RequestContext:
+    """Request-local instrumentation; safe when one orchestrator serves many requests."""
+
+    request_id: str
+    timings: dict[str, float] = field(default_factory=dict)
+    timing_records: list[LatencyRecord] = field(default_factory=list)
 
 
 class Orchestrator:
@@ -77,11 +87,6 @@ class Orchestrator:
         self._max_retries = settings.max_retries
         self._backoff_base_ms = settings.retry_backoff_base_ms
 
-        # Per-request state
-        self._timings: dict[str, float] = {}
-        self._timing_records: list[LatencyRecord] = []
-        self._request_id: str = ""
-
         # Ensure log directory exists
         log_dir = Path(settings.log_dir)
         log_dir.mkdir(parents=True, exist_ok=True)
@@ -106,12 +111,10 @@ class Orchestrator:
         """
         Full voice-to-answer pipeline.
         """
-        self._request_id = str(uuid.uuid4())
-        self._timings = {}
-        self._timing_records = []
+        context = _RequestContext(request_id=str(uuid.uuid4()))
 
         # --- Stage 1: STT ---
-        with self._timed("stt"):
+        with self._timed(context, "stt"):
             try:
                 transcript = await self._retry_async(
                     lambda: self._stt.transcribe(audio_bytes),
@@ -119,75 +122,78 @@ class Orchestrator:
                 )
             except Exception as e:
                 logger.error(f"STT failed after retries: {e}")
-                return self._build_refusal("error", "I couldn't process that audio. Please try again.")
+                return self._build_refusal(context, "error", "I couldn't process that audio. Please try again.")
 
         # Run the rest of the pipeline with the transcript
         return await self._handle_text_query_internal(
             transcript.transcript,
             transcript.language_code,
             transcript_result=transcript,
+            context=context,
         )
 
     async def handle_text_query(self, query: str, language: str = "en") -> PipelineResult:
         """
         Text-only pipeline (bypasses STT). Used for testing and the text input mode.
         """
-        self._request_id = str(uuid.uuid4())
-        self._timings = {}
-        self._timing_records = []
+        context = _RequestContext(request_id=str(uuid.uuid4()))
 
         transcript = TranscriptResult(
             transcript=query,
             language_code=language,
             confidence=1.0,  # text input has perfect "confidence"
         )
-        return await self._handle_text_query_internal(query, language, transcript)
+        return await self._handle_text_query_internal(query, language, transcript, context)
 
     async def _handle_text_query_internal(
         self,
         query: str,
         language: str,
         transcript_result: TranscriptResult,
+        context: _RequestContext,
     ) -> PipelineResult:
         """Core pipeline logic shared between voice and text entry points."""
 
         if not self._retrieval or not self._retrieval.is_ready:
-            return self._build_refusal(
+            return self._build_refusal(context,
                 "error",
                 "The retrieval index is not loaded. Please build the index first.",
             )
 
         # --- Stage 2: Embed query ---
-        with self._timed("embed"):
-            query_embedding = self._retrieval.embed_query(query)
+        with self._timed(context, "embed"):
+            query_embedding = await asyncio.to_thread(self._retrieval.embed_query, query)
 
         # --- Stage 3: Input guardrail ---
-        with self._timed("input_guardrail"):
+        with self._timed(context, "input_guardrail"):
             refusal = self._input_guardrail.check(transcript_result, query_embedding)
             if refusal:
-                return self._build_refusal(refusal.reason, refusal.message)
+                return self._build_refusal(context, refusal.reason, refusal.message)
 
         # --- Stage 4: Hybrid retrieval ---
-        with self._timed("retrieval"):
+        with self._timed(context, "retrieval"):
+            # STT providers return BCP-47 values (for example ``hi-IN``),
+            # whereas the corpus metadata uses ISO-639-1 values (``hi``).
+            # Normalize before filtering so every Indic language can retrieve.
+            corpus_language = language.split("-", 1)[0].lower()
             try:
                 retrieval_result = await self._retry_async(
-                    lambda: asyncio.coroutine(
-                        lambda: self._retrieval.retrieve(
-                            query_embedding, query, language_filter=language if language != "en" else None
-                        )
-                    )(),
+                    lambda: asyncio.to_thread(
+                        self._retrieval.retrieve,
+                        query_embedding,
+                        query,
+                        language_filter=corpus_language if corpus_language != "en" else None,
+                    ),
                     stage="retrieval",
                 )
-            except Exception:
-                # Synchronous fallback
-                retrieval_result = self._retrieval.retrieve(
-                    query_embedding, query, language_filter=None
-                )
+            except Exception as exc:
+                logger.exception("Retrieval failed after retries: %s", exc)
+                return self._build_refusal(context, "error", "I couldn't retrieve relevant information. Please try again.")
 
         # --- Stage 5: Retrieval confidence gate ---
-        with self._timed("retrieval_gate"):
+        with self._timed(context, "retrieval_gate"):
             if not retrieval_result.chunks:
-                return self._build_refusal(
+                return self._build_refusal(context,
                     "insufficient_context",
                     "I don't have enough information to answer that question.",
                 )
@@ -195,17 +201,17 @@ class Orchestrator:
             top_score = max(c.score for c in retrieval_result.chunks)
             if top_score < self._settings.retrieval_confidence_threshold:
                 logger.info(f"Retrieval gate: top score {top_score:.4f} below threshold")
-                return self._build_refusal(
+                return self._build_refusal(context,
                     "insufficient_context",
                     "I don't have enough information in my knowledge base to "
                     "confidently answer that question.",
                 )
 
         # --- Stage 6: Rerank ---
-        with self._timed("rerank"):
+        with self._timed(context, "rerank"):
             if self._reranker:
-                reranked = self._reranker.rerank(
-                    query, retrieval_result.chunks, top_k=self._settings.rerank_top_k
+                reranked = await asyncio.to_thread(
+                    self._reranker.rerank, query, retrieval_result.chunks, self._settings.rerank_top_k
                 )
             else:
                 # No reranker loaded — use retrieval order
@@ -213,7 +219,7 @@ class Orchestrator:
 
         # --- Stage 7: Generation ---
         generation: GenerationResult | None = None
-        with self._timed("generation"):
+        with self._timed(context, "generation"):
             try:
                 generation = await self._retry_async(
                     lambda: self._generation.generate(query, reranked),
@@ -226,16 +232,16 @@ class Orchestrator:
                     generation.is_fallback = True
                 except Exception as e2:
                     logger.error(f"Fallback generation also failed: {e2}")
-                    return self._build_refusal(
+                    return self._build_refusal(context,
                         "error",
                         "I encountered an error generating a response. Please try again.",
                     )
 
         if generation.refused:
-            return self._build_result(generation, transcript_result)
+            return self._build_result(context, generation, transcript_result)
 
         # --- Stage 8: Groundedness check ---
-        with self._timed("groundedness_check"):
+        with self._timed(context, "groundedness_check"):
             grounded = self._output_guardrail.check(generation.answer, reranked)
 
             if not grounded.passed:
@@ -251,22 +257,22 @@ class Orchestrator:
 
                     if not grounded.passed:
                         # Still fails — refuse rather than surface ungrounded answer
-                        return self._build_refusal(
+                        return self._build_refusal(context,
                             "ungrounded",
                             "I wasn't able to generate a well-grounded answer for this "
                             "question from the available context. Please try rephrasing.",
                         )
                 except Exception:
-                    return self._build_refusal(
+                    return self._build_refusal(context,
                         "error",
                         "An error occurred while verifying the answer. Please try again.",
                     )
 
         # --- Success ---
-        result = self._build_result(generation, transcript_result)
+        result = self._build_result(context, generation, transcript_result)
 
         # Log latencies
-        self._write_latency_log()
+        self._write_latency_log(context)
 
         return result
 
@@ -275,7 +281,7 @@ class Orchestrator:
     # =========================================================================
 
     @contextmanager
-    def _timed(self, stage: str):
+    def _timed(self, context: "_RequestContext", stage: str):
         """Context manager that records stage duration."""
         start = time.perf_counter()
         try:
@@ -283,17 +289,17 @@ class Orchestrator:
         finally:
             end = time.perf_counter()
             duration_ms = (end - start) * 1000
-            self._timings[stage] = duration_ms
-            self._timing_records.append(
+            context.timings[stage] = duration_ms
+            context.timing_records.append(
                 LatencyRecord(
-                    request_id=self._request_id,
+                    request_id=context.request_id,
                     stage=stage,
                     start_ts=start,
                     end_ts=end,
                     duration_ms=duration_ms,
                 )
             )
-            logger.info(f"[{self._request_id[:8]}] {stage}: {duration_ms:.1f}ms")
+            logger.info(f"[{context.request_id[:8]}] {stage}: {duration_ms:.1f}ms")
 
     async def _retry_async(
         self,
@@ -323,40 +329,41 @@ class Orchestrator:
 
         raise last_error
 
-    def _build_refusal(self, reason: str, message: str) -> PipelineResult:
+    def _build_refusal(self, context: "_RequestContext", reason: str, message: str) -> PipelineResult:
         """Build a PipelineResult for a refusal."""
-        self._write_latency_log()
+        self._write_latency_log(context)
         return PipelineResult(
-            request_id=self._request_id,
+            request_id=context.request_id,
             refused=True,
             refusal_reason=reason,
             refusal_message=message,
-            latencies=self._timings.copy(),
+            latencies=context.timings.copy(),
         )
 
     def _build_result(
         self,
+        context: "_RequestContext",
         generation: GenerationResult,
         transcript: TranscriptResult,
     ) -> PipelineResult:
         """Build a successful PipelineResult."""
         return PipelineResult(
-            request_id=self._request_id,
+            request_id=context.request_id,
             answer=generation.answer,
             citations=generation.citations,
             refused=generation.refused,
             refusal_reason=generation.refusal_reason,
             transcript=transcript.transcript,
             language_code=transcript.language_code,
-            latencies=self._timings.copy(),
+            latencies=context.timings.copy(),
             is_fallback=generation.is_fallback,
         )
 
-    def _write_latency_log(self):
+    def _write_latency_log(self, context: "_RequestContext"):
         """Append structured latency records to JSONL log."""
         try:
             with open(self._log_path, "a") as f:
-                for record in self._timing_records:
+                for record in context.timing_records:
                     f.write(record.model_dump_json() + "\n")
         except Exception as e:
             logger.error(f"Failed to write latency log: {e}")

@@ -13,6 +13,8 @@ services:
         sync: false
       - key: GENERATION_MODEL
         value: llama-3.1-8b-instant
+      - key: GENERATION_MAX_TOKENS
+        value: "192"
       - key: EMBEDDING_MODEL
         value: sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2
       - key: VECTOR_DISTANCE_THRESHOLD

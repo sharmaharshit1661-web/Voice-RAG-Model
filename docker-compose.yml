@@ -8,9 +8,11 @@ services:
     ports:
       - "8000:8000"
     environment:
+      - MERCURY_API_KEY=${MERCURY_API_KEY}
       - SARVAM_API_KEY=${SARVAM_API_KEY}
       - GROQ_API_KEY=${GROQ_API_KEY}
-      - GENERATION_MODEL=llama-3.1-8b-instant
+      - GENERATION_MODEL=mercury-2
+      - GENERATION_MAX_TOKENS=220
       - EMBEDDING_MODEL=sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2
       - VECTOR_DISTANCE_THRESHOLD=0.65
       - LANCEDB_PATH=./data/lancedb

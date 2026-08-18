@@ -130,10 +130,14 @@ class RetrievalService:
 
         # Language filtering
         if language_filter:
-            fused = [
+            language_hits = [
                 (idx, score) for idx, score in fused
                 if self._chunks[idx].source_lang == language_filter
             ]
+            # A multilingual embedding can retrieve an English passage for a
+            # Hindi/Tamil/etc. question.  Prefer same-language evidence, but do
+            # not turn a sparse language shard into an avoidable refusal.
+            fused = language_hits or fused
 
         # Hierarchical auto-merge: if multiple children of the same parent
         # appear in top results, promote the parent
