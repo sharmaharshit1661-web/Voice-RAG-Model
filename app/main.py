@@ -70,19 +70,19 @@ async def lifespan(app: FastAPI):
         # Warmup FastEmbed ONNX graph & pre-cache popular prompts in background
         async def _warmup_worker():
             try:
+                import gc
                 # 1. Warm ONNX runtime graph
                 await asyncio.to_thread(pipeline.store.embed_query, "warmup query")
-                # 2. Pre-cache suggested default prompts
+                # 2. Pre-cache suggested default prompts gently
                 samples = [
                     ("मैनहट्टन परियोजना क्या है?", "hi"),
                     ("What is the Manhattan Project?", "en"),
                     ("पुनर्स्थापनात्मक न्याय का परिचय दीजिए।", "hi"),
-                    ("परमाणु युग की शुरुआत कब और कहाँ हुई थी?", "hi"),
-                    ("हैनफोर्ड को बी रिएक्टर स्थल के रूप में क्यों चुना गया था?", "hi"),
-                    ("साइरीन किस देश का प्राचीन शहर था?", "hi"),
                 ]
                 for q, lang in samples:
                     await asyncio.to_thread(pipeline.query, q, 5, lang, True)
+                    await asyncio.sleep(0.1)
+                gc.collect()
                 logger.info("✅ Pipeline & ONNX graph fully pre-warmed. Suggested prompts pre-cached.")
             except Exception as e:
                 logger.warning(f"Warmup warning: {e}")

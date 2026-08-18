@@ -29,6 +29,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt uvicorn
 
+# Pre-download FastEmbed ONNX model during image build so runtime never spikes RAM or downloads from HF
+RUN python -c "from fastembed import TextEmbedding; TextEmbedding(model_name='sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2')"
+
 # Copy backend source code & LanceDB vector store data
 COPY . .
 
