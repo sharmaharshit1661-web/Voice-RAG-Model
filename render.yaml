@@ -1,20 +1,22 @@
 services:
   - type: web
-    name: voice-enabled-rag
+    name: echorag-backend
     env: docker
     plan: free
     dockerfilePath: Dockerfile
     autoDeploy: true
     healthCheckPath: /health
     envVars:
+      - key: MERCURY_API_KEY
+        sync: false
       - key: SARVAM_API_KEY
         sync: false
       - key: GROQ_API_KEY
         sync: false
       - key: GENERATION_MODEL
-        value: llama-3.1-8b-instant
+        value: mercury-2
       - key: GENERATION_MAX_TOKENS
-        value: "192"
+        value: "220"
       - key: EMBEDDING_MODEL
         value: sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2
       - key: VECTOR_DISTANCE_THRESHOLD
