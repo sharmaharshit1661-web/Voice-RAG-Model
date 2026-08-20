@@ -185,7 +185,7 @@ function VoiceInput({ onComplete, onTextComplete, processing, language }) {
         recognition.continuous = false
         recognition.interimResults = true
         recognition.lang = language === 'hi' ? 'hi-IN' : language === 'en' ? 'en-US' : `${language}-IN`
-        
+
         let finalQuery = ''
         recognition.onresult = (event) => {
           let interim = ''
@@ -231,7 +231,7 @@ function VoiceInput({ onComplete, onTextComplete, processing, language }) {
 
   const stop = () => {
     if (recognitionRef.current) {
-      try { recognitionRef.current.stop() } catch {}
+      try { recognitionRef.current.stop() } catch { }
     }
     if (recorder.current?.state === 'recording') {
       recorder.current.stop()
@@ -368,7 +368,7 @@ function App() {
     const init = async () => {
       setConfig(await getConfig())
       // Pre-warm backend ONNX graph & cache immediately on page load
-      fetch(`${API_BASE}/warmup`).catch(() => {})
+      fetch(`${API_BASE}/warmup`).catch(() => { })
     }
     init()
     const timer = setInterval(async () => setConfig(await getConfig()), 15000)
