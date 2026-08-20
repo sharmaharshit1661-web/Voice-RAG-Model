@@ -17,26 +17,26 @@ FROM python:3.11-slim
 
 WORKDIR /app
 
-# Install system audio, ONNX runtime, and curl dependencies
+# Install system dependencies (audio libs, curl for healthcheck)
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    build-essential \
-    portaudio19-dev \
     libsndfile1 \
     curl \
     && rm -rf /var/lib/apt/lists/*
 
-# Install Python requirements
-COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt uvicorn
+# Install SLIM production Python requirements (no PyTorch, no faiss, no datasets)
+COPY requirements-prod.txt .
+RUN pip install --no-cache-dir -r requirements-prod.txt
 
-# Configure offline caching paths
+# Configure model caching paths
 ENV FASTEMBED_CACHE_PATH=/app/models/fastembed_cache
 ENV HF_HOME=/app/models/hf_home
-ENV HF_HUB_OFFLINE=1
 
-# Pre-download FastEmbed ONNX model directly into /app/models/fastembed_cache during image build
+# Pre-download FastEmbed ONNX model into cache during image build
 RUN mkdir -p /app/models/fastembed_cache /app/models/hf_home && \
     python -c "from fastembed import TextEmbedding; TextEmbedding(model_name='sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2', cache_dir='/app/models/fastembed_cache')"
+
+# Set offline mode AFTER model is downloaded and cached
+ENV HF_HUB_OFFLINE=1
 
 # Copy backend source code & LanceDB vector store data
 COPY . .

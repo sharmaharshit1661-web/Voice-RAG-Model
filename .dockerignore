@@ -1,0 +1,66 @@
+# Version control & OS metadata
+.git/
+.gitignore
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# Environment variables & secrets
+.env
+*.env
+.env.*
+!.env.example
+
+# Python virtual environment, caches & compiled objects
+venv/
+.venv/
+env/
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+*.so
+*.egg-info/
+dist/
+build/
+
+# Backup & temporary files
+*.before-*
+*.bak
+*.tmp
+*.swp
+*.swo
+
+# Frontend artifacts (handled by Docker multi-stage build)
+frontend/node_modules/
+frontend/dist/
+
+# Local model cache (downloaded fresh inside Docker build)
+models/
+
+# Large raw datasets & audio files (52GB+ corpus not needed at runtime)
+data/corpus/
+data/indices/
+data/logs/
+data/output/
+data/*.wav
+
+# Development & evaluation scripts not needed in production
+training/
+eval/
+edge_voice_rag/
+
+# Docs not needed in container
+*.md
+!README.md
+
+# Benchmark & test scripts
+benchmark.py
+benchmark.py.before-*
+test_*.py
+
+# Deployment configs (not needed inside the container)
+docker-compose.yml
+railway.json
+render.yaml

@@ -1,0 +1,30 @@
+# ── Production runtime dependencies (slim, no PyTorch) ──
+# FastEmbed ONNX for sub-5ms embedding inference (uses onnxruntime, NOT torch)
+fastembed>=0.2.0
+
+# LanceDB columnar vector store
+lancedb>=0.5.0
+
+# Groq Cloud LLM & STT client
+groq>=0.4.0
+
+# FastAPI web framework + ASGI server
+fastapi>=0.100.0
+uvicorn>=0.23.0
+
+# Data validation & settings
+pydantic>=2.0.0
+pydantic-settings>=2.0.0
+
+# HTTP client (for Sarvam AI STT adapter)
+httpx>=0.27.0
+requests>=2.31.0
+
+# Retry logic
+tenacity>=8.2.0
+
+# Environment variables
+python-dotenv>=1.0.0
+
+# Numerical (required by fastembed/lancedb, pulled automatically but pinned for clarity)
+numpy>=1.24.0
