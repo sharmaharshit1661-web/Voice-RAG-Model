@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { Analytics } from '@vercel/analytics/react'
 import './index.css'
 
 const API_BASE = import.meta.env.VITE_API_BASE || (typeof window !== 'undefined' && window.location.port === '5173' ? 'http://localhost:8000' : '')
@@ -498,6 +499,7 @@ function App() {
         </aside>
       </main>
       <footer className="footer"><span>EchoRAG / Retrieval interface · <b style={{ color: 'var(--yellow)' }}>#RAGInGoa</b></span><span>Built for answers you can verify.</span></footer>
+      <Analytics />
     </div>
   )
 }
