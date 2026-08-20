@@ -35,7 +35,8 @@ data/*.wav
 .DS_Store
 Thumbs.db
 
-# Frontend
+# Node / Frontend
+node_modules/
 frontend/node_modules/
 frontend/dist/
 

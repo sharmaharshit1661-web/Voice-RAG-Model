@@ -1,0 +1,40 @@
+# Version control & OS metadata
+.git/
+.gitignore
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# Environment variables & secrets
+.env
+*.env
+.env.*
+!.env.example
+
+# Python virtual environments & caches
+venv/
+.venv/
+env/
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+*.so
+*.egg-info/
+dist/
+build/
+
+# Backup & temporary files
+*.before-*
+*.bak
+*.tmp
+*.swp
+*.swo
+
+# Local model cache (downloaded inside container build)
+models/
+
+# Markdown docs & dev scripts
+*.md
+!README.md

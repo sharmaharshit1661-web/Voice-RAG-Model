@@ -1,7 +1,11 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "voice-enabled-rag-model",
+  "main": "worker.js",
   "compatibility_date": "2025-07-14",
+  "assets": {
+    "directory": "./frontend/dist"
+  },
   "observability": {
     "enabled": true,
     "head_sampling_rate": 1,
