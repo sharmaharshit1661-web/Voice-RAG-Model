@@ -19,7 +19,7 @@ import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, APIRouter
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 from typing import Optional
@@ -48,6 +48,9 @@ class TextQueryRequest(BaseModel):
     query: str
     language: Optional[str] = "hi"
     top_k: Optional[int] = 5
+
+
+router = APIRouter()
 
 
 @asynccontextmanager
@@ -112,7 +115,7 @@ app.add_middleware(
 )
 
 
-@app.post("/query/text", response_model=PipelineResult)
+@router.post("/query/text", response_model=PipelineResult)
 async def text_query(request: TextQueryRequest):
     """Process a text query through the hybrid RAG pipeline."""
     if pipeline is None or not pipeline.store or not pipeline.store.is_ready:
@@ -133,7 +136,7 @@ async def text_query(request: TextQueryRequest):
     return result
 
 
-@app.post("/query/voice", response_model=PipelineResult)
+@router.post("/query/voice", response_model=PipelineResult)
 async def voice_query(request: VoiceQueryRequest):
     """Process a base64-encoded audio query through STT + hybrid RAG pipeline."""
     if pipeline is None or not pipeline.store or not pipeline.store.is_ready:
@@ -180,7 +183,7 @@ async def voice_query(request: VoiceQueryRequest):
     return result
 
 
-@app.get("/health")
+@router.get("/health")
 async def health():
     """Health check endpoint for Docker / Kubernetes / Cloud monitoring."""
     index_ready = pipeline is not None and pipeline.store is not None and pipeline.store.is_ready
@@ -196,7 +199,7 @@ async def health():
     }
 
 
-@app.get("/warmup")
+@router.get("/warmup")
 async def warmup():
     """Explicit warmup endpoint called when frontend mounts in browser."""
     if pipeline and pipeline.store and pipeline.store.is_ready:
@@ -206,7 +209,7 @@ async def warmup():
     return {"status": "not_ready"}
 
 
-@app.get("/config")
+@router.get("/config")
 async def config():
     """Return non-secret system configuration."""
     return {
@@ -222,7 +225,7 @@ async def config():
     }
 
 
-@app.get("/stats")
+@router.get("/stats")
 async def stats():
     """Return live P50, P70, P100 latency analytics."""
     if pipeline is None:
@@ -235,6 +238,11 @@ async def stats():
             "sample_count": len(pipeline.tracker.records[stage]),
         }
     return summary
+
+
+# Register endpoints for both direct root access and /api prefix
+app.include_router(router)
+app.include_router(router, prefix="/api")
 
 
 # Mount built frontend static files (for unified production deployment)
