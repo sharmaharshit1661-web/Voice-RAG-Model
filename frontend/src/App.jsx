@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { Analytics } from '@vercel/analytics/next'
 import './index.css'
 
-const API_BASE = import.meta.env.VITE_API_BASE || (typeof window !== 'undefined' && window.location.port === '5173' ? 'http://localhost:8000' : '')
+const API_BASE = (import.meta.env.VITE_API_BASE || (typeof window !== 'undefined' && window.location.port === '5173' ? 'http://localhost:8000' : '')).replace(/\/+$/, '')
 
 async function postText(query, language) {
   const response = await fetch(`${API_BASE}/query/text`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ query, language }) })
