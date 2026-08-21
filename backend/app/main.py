@@ -70,16 +70,6 @@ async def lifespan(app: FastAPI):
 
     if pipeline.store and pipeline.store.is_ready:
         logger.info(f"LanceDB vector store ready with {pipeline.store._table.count_rows()} chunks")
-        # Lightweight warmup: just warm the ONNX graph, skip pre-caching queries to save RAM
-        async def _warmup_worker():
-            try:
-                import gc
-                await asyncio.to_thread(pipeline.store.embed_query, "warmup")
-                gc.collect()
-                logger.info("✅ ONNX graph warmed. Ready for queries.")
-            except Exception as e:
-                logger.warning(f"Warmup warning: {e}")
-        asyncio.create_task(_warmup_worker())
     else:
         logger.warning("LanceDB vector store has no data. Run 'python rag_pipeline.py --ingest' first.")
 

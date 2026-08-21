@@ -260,20 +260,16 @@ class VectorStore:
         model_name: Optional[str] = None,
         table_name: str = "rag_chunks",
     ):
-        from fastembed import TextEmbedding
         import lancedb
 
         self.db_path = db_path
         self.table_name = table_name
 
-        selected_model = model_name or os.getenv("EMBEDDING_MODEL", "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2")
-        cache_dir = os.getenv("FASTEMBED_CACHE_PATH", "./models/fastembed_cache")
-        onnx_threads = int(os.getenv("ONNX_THREADS", "1"))
-        logger.info(f"Loading FastEmbed ONNX model: {selected_model} (cache: {cache_dir}, threads: {onnx_threads})")
-        try:
-            self._embedder = TextEmbedding(model_name=selected_model, cache_dir=cache_dir, local_files_only=True, threads=onnx_threads)
-        except Exception:
-            self._embedder = TextEmbedding(model_name=selected_model, cache_dir=cache_dir, threads=onnx_threads)
+        # Store config for lazy model loading (defer heavy ONNX init to first query)
+        self._selected_model = model_name or os.getenv("EMBEDDING_MODEL", "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2")
+        self._cache_dir = os.getenv("FASTEMBED_CACHE_PATH", "./models/fastembed_cache")
+        self._onnx_threads = int(os.getenv("ONNX_THREADS", "1"))
+        self._embedder = None  # Lazy loaded
 
         os.makedirs(db_path, exist_ok=True)
         self._db = lancedb.connect(db_path)
@@ -284,12 +280,39 @@ class VectorStore:
             self._table = self._db.open_table(table_name)
             logger.info(f"Opened existing LanceDB table '{table_name}' with {self._table.count_rows()} rows")
 
+    def _ensure_embedder(self):
+        """Lazy-load the ONNX embedding model on first use to reduce startup memory."""
+        if self._embedder is not None:
+            return
+        import gc
+        from fastembed import TextEmbedding
+        logger.info(f"Loading FastEmbed ONNX model: {self._selected_model} (cache: {self._cache_dir}, threads: {self._onnx_threads})")
+        providers = [("CPUExecutionProvider", {"arena_extend_strategy": "kSameAsRequested"})]
+        try:
+            self._embedder = TextEmbedding(
+                model_name=self._selected_model,
+                cache_dir=self._cache_dir,
+                local_files_only=True,
+                threads=self._onnx_threads,
+                providers=providers,
+            )
+        except Exception:
+            self._embedder = TextEmbedding(
+                model_name=self._selected_model,
+                cache_dir=self._cache_dir,
+                threads=self._onnx_threads,
+                providers=providers,
+            )
+        gc.collect()
+        logger.info("✅ ONNX embedding model loaded.")
+
     @property
     def is_ready(self) -> bool:
         return self._table is not None and self._table.count_rows() > 0
 
     def embed_texts(self, texts: list[str]) -> list[list[float]]:
         """Embed a batch of texts using FastEmbed ONNX."""
+        self._ensure_embedder()
         embeddings = list(self._embedder.embed(texts))
         return [e.tolist() for e in embeddings]
 
