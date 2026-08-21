@@ -163,7 +163,7 @@ async def voice_query(request: VoiceQueryRequest):
     return result
 
 
-@router.get("/")
+@router.api_route("/", methods=["GET", "HEAD"])
 async def root():
     """Root endpoint providing service discovery and status."""
     return {
@@ -181,7 +181,7 @@ async def root():
     }
 
 
-@router.get("/health")
+@router.api_route("/health", methods=["GET", "HEAD"])
 async def health():
     """Health check endpoint for Docker / Kubernetes / Cloud monitoring."""
     index_ready = pipeline is not None and pipeline.store is not None and pipeline.store.is_ready

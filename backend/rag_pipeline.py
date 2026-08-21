@@ -280,35 +280,40 @@ class VectorStore:
         if table_name in self._db.table_names():
             self._table = self._db.open_table(table_name)
             logger.info(f"Opened existing LanceDB table '{table_name}' with {self._table.count_rows()} rows")
+        
+        self._embedder_lock = RLock()
 
     def _ensure_embedder(self):
-        """Lazy-load the ONNX embedding model on first use to reduce startup memory."""
+        """Thread-safe lazy-load of the ONNX embedding model on first use."""
         if self._embedder is not None:
             return
-        import gc
-        from fastembed import TextEmbedding
-        logger.info(f"Loading FastEmbed ONNX model: {self._selected_model} (cache: {self._cache_dir}, threads: {self._onnx_threads})")
-        providers = [("CPUExecutionProvider", {"arena_extend_strategy": "kSameAsRequested"})]
-        extra_opts = {"enable_cpu_mem_arena": False}
-        try:
-            self._embedder = TextEmbedding(
-                model_name=self._selected_model,
-                cache_dir=self._cache_dir,
-                local_files_only=True,
-                threads=self._onnx_threads,
-                providers=providers,
-                extra_session_options=extra_opts,
-            )
-        except Exception:
-            self._embedder = TextEmbedding(
-                model_name=self._selected_model,
-                cache_dir=self._cache_dir,
-                threads=self._onnx_threads,
-                providers=providers,
-                extra_session_options=extra_opts,
-            )
-        gc.collect()
-        logger.info("✅ ONNX embedding model loaded with memory arena disabled.")
+        with self._embedder_lock:
+            if self._embedder is not None:
+                return
+            import gc
+            from fastembed import TextEmbedding
+            logger.info(f"Loading FastEmbed ONNX model: {self._selected_model} (cache: {self._cache_dir}, threads: {self._onnx_threads})")
+            providers = [("CPUExecutionProvider", {"arena_extend_strategy": "kSameAsRequested"})]
+            extra_opts = {"enable_cpu_mem_arena": False}
+            try:
+                self._embedder = TextEmbedding(
+                    model_name=self._selected_model,
+                    cache_dir=self._cache_dir,
+                    local_files_only=True,
+                    threads=self._onnx_threads,
+                    providers=providers,
+                    extra_session_options=extra_opts,
+                )
+            except Exception:
+                self._embedder = TextEmbedding(
+                    model_name=self._selected_model,
+                    cache_dir=self._cache_dir,
+                    threads=self._onnx_threads,
+                    providers=providers,
+                    extra_session_options=extra_opts,
+                )
+            gc.collect()
+            logger.info("✅ ONNX embedding model loaded with memory arena disabled.")
 
     @property
     def is_ready(self) -> bool:
