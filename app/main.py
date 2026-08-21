@@ -163,6 +163,24 @@ async def voice_query(request: VoiceQueryRequest):
     return result
 
 
+@router.get("/")
+async def root():
+    """Root endpoint providing service discovery and status."""
+    return {
+        "service": "EchoRAG Multilingual Voice RAG API",
+        "status": "online",
+        "version": "2.0.0",
+        "endpoints": {
+            "health": "/health",
+            "config": "/config",
+            "docs": "/docs",
+            "query_text": "/query/text",
+            "query_voice": "/query/voice",
+            "stats": "/stats",
+        },
+    }
+
+
 @router.get("/health")
 async def health():
     """Health check endpoint for Docker / Kubernetes / Cloud monitoring."""
