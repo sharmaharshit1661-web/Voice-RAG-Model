@@ -1,0 +1,27 @@
+services:
+  - type: web
+    name: echorag-backend
+    env: docker
+    plan: free
+    dockerfilePath: Dockerfile
+    autoDeploy: true
+    healthCheckPath: /health
+    envVars:
+      - key: GROQ_API_KEY
+        sync: false
+      - key: SARVAM_API_KEY
+        sync: false
+      - key: GENERATION_MODEL
+        value: groq/compound-mini
+      - key: GENERATION_MAX_TOKENS
+        value: "500"
+      - key: EMBEDDING_MODEL
+        value: sentence-transformers/all-MiniLM-L6-v2
+      - key: VECTOR_DISTANCE_THRESHOLD
+        value: "0.80"
+      - key: LANCEDB_PATH
+        value: ./data/lancedb
+      - key: FASTEMBED_CACHE_PATH
+        value: /app/models/fastembed_cache
+      - key: HF_HUB_OFFLINE
+        value: "1"

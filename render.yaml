@@ -7,20 +7,18 @@ services:
     autoDeploy: true
     healthCheckPath: /health
     envVars:
-      - key: MERCURY_API_KEY
+      - key: GROQ_API_KEY
         sync: false
       - key: SARVAM_API_KEY
         sync: false
-      - key: GROQ_API_KEY
-        sync: false
       - key: GENERATION_MODEL
-        value: mercury-2
+        value: groq/compound-mini
       - key: GENERATION_MAX_TOKENS
-        value: "220"
+        value: "500"
       - key: EMBEDDING_MODEL
-        value: sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2
+        value: sentence-transformers/all-MiniLM-L6-v2
       - key: VECTOR_DISTANCE_THRESHOLD
-        value: "0.65"
+        value: "0.80"
       - key: LANCEDB_PATH
         value: ./data/lancedb
       - key: FASTEMBED_CACHE_PATH
