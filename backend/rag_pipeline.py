@@ -276,10 +276,24 @@ class VectorStore:
         self._db = lancedb.connect(db_path)
         self._table = None
 
-        # Check if table already exists
-        if table_name in self._db.table_names():
-            self._table = self._db.open_table(table_name)
-            logger.info(f"Opened existing LanceDB table '{table_name}' with {self._table.count_rows()} rows")
+        # Check if table already exists (support both list_tables and table_names)
+        try:
+            if hasattr(self._db, "table_names"):
+                existing_tables = self._db.table_names()
+            elif hasattr(self._db, "list_tables"):
+                existing_tables = self._db.list_tables()
+            else:
+                existing_tables = []
+        except Exception as e:
+            logger.warning(f"Could not list LanceDB tables: {e}")
+            existing_tables = []
+
+        if table_name in existing_tables:
+            try:
+                self._table = self._db.open_table(table_name)
+                logger.info(f"Opened existing LanceDB table '{table_name}' with {self._table.count_rows()} rows")
+            except Exception as e:
+                logger.warning(f"Could not open LanceDB table '{table_name}': {e}")
         
         self._embedder_lock = RLock()
 
@@ -317,7 +331,12 @@ class VectorStore:
 
     @property
     def is_ready(self) -> bool:
-        return self._table is not None and self._table.count_rows() > 0
+        if self._table is None:
+            return False
+        try:
+            return self._table.count_rows() > 0
+        except Exception:
+            return False
 
     def embed_texts(self, texts: list[str]) -> list[list[float]]:
         """Embed a batch of texts using FastEmbed ONNX."""
