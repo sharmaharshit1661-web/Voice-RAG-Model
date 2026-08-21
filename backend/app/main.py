@@ -193,7 +193,7 @@ async def health():
         "index_loaded": index_ready,
         "indexed_chunks": row_count,
         "embedding_model": os.getenv("EMBEDDING_MODEL", "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"),
-        "generation_model": os.getenv("GENERATION_MODEL", "llama-3.3-70b-versatile"),
+        "generation_model": os.getenv("GENERATION_MODEL", "openai/gpt-oss-120b"),
     }
 
 
@@ -211,8 +211,8 @@ async def warmup():
 async def config():
     """Return non-secret system configuration."""
     return {
-        "embedding_model": os.getenv("EMBEDDING_MODEL"),
-        "generation_model": os.getenv("GENERATION_MODEL"),
+        "embedding_model": os.getenv("EMBEDDING_MODEL", "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"),
+        "generation_model": os.getenv("GENERATION_MODEL", "openai/gpt-oss-120b"),
         "reranker_model": os.getenv("RERANKER_MODEL", "BAAI/bge-reranker-base"),
         "active_chunking_strategy": os.getenv("ACTIVE_CHUNKING_STRATEGY", "sentence_window"),
         "retrieval_top_k": int(os.getenv("RETRIEVAL_TOP_K", "20")),

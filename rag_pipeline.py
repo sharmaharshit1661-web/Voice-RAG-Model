@@ -57,16 +57,6 @@ from tenacity import retry, stop_after_attempt, wait_exponential, retry_if_excep
 # Module-level singletons (initialized lazily to avoid import-time side effects)
 _groq_client = None
 _stt_http_client = None
-_mercury_http_client = None
-
-
-def _get_mercury_http_client():
-    """Singleton httpx client for Mercury 2 API — reuses persistent TLS connections."""
-    global _mercury_http_client
-    if _mercury_http_client is None:
-        import httpx
-        _mercury_http_client = httpx.Client(timeout=15.0)
-    return _mercury_http_client
 
 
 def _get_groq_client():
@@ -494,58 +484,10 @@ Only set is_refusal=true if the query is explicitly harmful or malicious."""
 GROQ_MODELS = [
     os.getenv("GENERATION_MODEL", "openai/gpt-oss-120b"),
     "openai/gpt-oss-120b",
+    "qwen/qwen3.6-27b",
+    "openai/gpt-oss-20b",
     "groq/compound-mini",
-    "allam-2-7b",
-    "groq/compound",
 ]
-
-
-def call_mercury_llm(
-    prompt: str,
-    system_prompt: str = SYSTEM_PROMPT,
-    model: str = "mercury-2",
-    api_key: str | None = None,
-    temperature: float = 0.1,
-    max_tokens: int = int(os.getenv("GENERATION_MAX_TOKENS", "160")),
-) -> str:
-    """
-    Call Inception Labs Mercury 2 diffusion LLM API for ultra-high-speed generation.
-    Supports low reasoning effort and JSON output schema.
-    """
-    key = api_key or os.getenv("MERCURY_API_KEY", "sk_9689204be6a92053732f802bb55c1b70")
-    if not key:
-        raise ValueError("MERCURY_API_KEY is not configured.")
-
-    client = _get_mercury_http_client()
-    headers = {
-        "Authorization": f"Bearer {key}",
-        "Content-Type": "application/json"
-    }
-    payload = {
-        "model": model or "mercury-2",
-        "reasoning_effort": "low",
-        "messages": [
-            {"role": "system", "content": system_prompt},
-            {"role": "user", "content": prompt},
-        ],
-        "temperature": temperature,
-        "max_tokens": max_tokens,
-        "response_format": {"type": "json_object"}
-    }
-
-    try:
-        resp = client.post("https://api.inceptionlabs.ai/v1/chat/completions", headers=headers, json=payload)
-        if resp.status_code == 200:
-            data = resp.json()
-            return data["choices"][0]["message"]["content"]
-        else:
-            logger.warning(f"Mercury 2 API returned status {resp.status_code}: {resp.text}")
-            raise RuntimeError(f"Mercury API status {resp.status_code}: {resp.text}")
-    except Exception as e:
-        logger.warning(f"Mercury generation error: {e}. Falling back to Groq...")
-        if os.getenv("GROQ_API_KEY"):
-            return call_groq_llm(prompt, system_prompt=system_prompt, temperature=temperature, max_tokens=max_tokens)
-        raise e
 
 
 def call_groq_llm(
@@ -554,7 +496,7 @@ def call_groq_llm(
     model: str | None = None,
     api_key: str | None = None,
     temperature: float = 0.1,
-    max_tokens: int = int(os.getenv("GENERATION_MAX_TOKENS", "160")),
+    max_tokens: int = int(os.getenv("GENERATION_MAX_TOKENS", "500")),
 ) -> str:
     """
     Call Groq LLM with automatic model failover and retries.
@@ -564,7 +506,7 @@ def call_groq_llm(
     client = _get_groq_client()
     
     # Try models in order: requested -> fast instant -> fallback
-    target_model = model or os.getenv("GENERATION_MODEL", "groq/compound")
+    target_model = model or os.getenv("GENERATION_MODEL", "openai/gpt-oss-120b")
     models_to_try = [target_model]
     for m in GROQ_MODELS:
         if m not in models_to_try:
@@ -581,10 +523,8 @@ def call_groq_llm(
                 ],
                 "temperature": temperature,
                 "max_tokens": max_tokens,
+                "response_format": {"type": "json_object"},
             }
-            # Only specify json_object for models that explicitly support the parameter
-            if any(k in m for k in ["compound", "llama-3"]):
-                kwargs["response_format"] = {"type": "json_object"}
 
             response = client.chat.completions.create(**kwargs)
             return response.choices[0].message.content
@@ -671,7 +611,7 @@ def generate_answer(
     query: str,
     chunks: list[dict] | None = None,
     language: str = "auto",
-    model: str = os.getenv("GENERATION_MODEL", "mercury-2"),
+    model: str = os.getenv("GENERATION_MODEL", "openai/gpt-oss-120b"),
 ) -> RAGResponseSchema:
     """
     Generate a grounded or general intelligence answer with Pydantic structured output validation.
@@ -730,27 +670,26 @@ def generate_answer(
         )
 
     try:
-        if os.getenv("MERCURY_API_KEY"):
-            raw_response = call_mercury_llm(prompt, model=model or "mercury-2")
-        else:
-            raw_response = call_groq_llm(prompt, model=model)
+        raw_response = call_groq_llm(prompt, model=model)
 
-        # Parse and validate with Pydantic (handling thinking tags or markdown code blocks)
+        # Parse and validate with Pydantic (handling markdown code blocks or thinking tags)
         try:
             clean_text = raw_response.strip()
-            # Extract JSON substring if wrapped in markdown code blocks or thinking tags
+            if clean_text.startswith("```"):
+                clean_text = re.sub(r'^```(?:json)?\s*', '', clean_text)
+                clean_text = re.sub(r'\s*```$', '', clean_text)
+
             json_match = re.search(r'\{.*\}', clean_text, re.DOTALL)
             if json_match:
                 clean_text = json_match.group(0)
-            
+
             try:
                 data = json.loads(clean_text)
                 result = RAGResponseSchema(**data)
             except Exception:
-                # Regex extract answer string if json.loads failed on minor punctuation
-                ans_match = re.search(r'"answer"\s*:\s*"([^"]+)"', clean_text)
+                ans_match = re.search(r'"answer"\s*:\s*"((?:[^"\\]|\\.)*)"', clean_text)
                 if ans_match:
-                    ans_text = ans_match.group(1)
+                    ans_text = ans_match.group(1).replace('\\"', '"').replace('\\n', ' ')
                     result = RAGResponseSchema(
                         answer=ans_text,
                         citations=[c['id'] for c in chunks[:3]] if chunks else [],
@@ -759,6 +698,8 @@ def generate_answer(
                 else:
                     clean_ans = re.sub(r'<think>.*?</think>', '', raw_response, flags=re.DOTALL).strip()
                     clean_ans = re.sub(r'```(?:json)?|```', '', clean_ans).strip()
+                    clean_ans = re.sub(r'^\s*\{\s*"answer"\s*:\s*', '', clean_ans)
+                    clean_ans = re.sub(r'\s*\}?\s*$', '', clean_ans).strip('"')
                     result = RAGResponseSchema(
                         answer=clean_ans or raw_response,
                         citations=[c['id'] for c in chunks[:3]] if chunks else [],
