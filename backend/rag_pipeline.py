@@ -38,6 +38,17 @@ from pathlib import Path
 from threading import RLock
 from typing import Optional
 
+# Enforce strict single-threaded execution across all C/C++/ONNX/BLAS libraries
+# to prevent memory explosion on 512MB RAM container environments (Render free tier)
+os.environ["OMP_NUM_THREADS"] = "1"
+os.environ["MKL_NUM_THREADS"] = "1"
+os.environ["OPENBLAS_NUM_THREADS"] = "1"
+os.environ["VECLIB_MAXIMUM_THREADS"] = "1"
+os.environ["NUMEXPR_NUM_THREADS"] = "1"
+os.environ["ORT_DISABLE_MEMORY_ARENA"] = "1"
+os.environ["ONNX_THREADS"] = "1"
+os.environ["MALLOC_TRIM_THRESHOLD_"] = "0"
+
 import numpy as np
 from dotenv import load_dotenv
 from pydantic import BaseModel, Field, field_validator
@@ -1256,15 +1267,10 @@ class RAGPipeline:
         request_id = str(uuid.uuid4())[:8]
         latencies = {}
 
-        # --- Parallel Speculative Execution: Run Guardrails & Embedding Simultaneously ---
-        t_parallel_0 = time.perf_counter()
-        f_guard = self._executor.submit(self.guardrails.check_input, query_text)
-        f_embed = self._executor.submit(
-            self.store.embed_query, query_text
-        ) if (self.store and self.store.is_ready) else None
-
-        passed, reason = f_guard.result()
-        latencies["input_guardrail"] = (time.perf_counter() - t_parallel_0) * 1000
+        # --- Sequential execution (sub-0.1ms regex guardrail + direct embed) ---
+        t0 = time.perf_counter()
+        passed, reason = self.guardrails.check_input(query_text)
+        latencies["input_guardrail"] = (time.perf_counter() - t0) * 1000
         self.tracker.record("input_guardrail", latencies["input_guardrail"])
 
         if not passed:
@@ -1279,8 +1285,9 @@ class RAGPipeline:
                 latencies=latencies,
             )
 
-        query_embedding = f_embed.result() if f_embed else None
-        latencies["embedding"] = (time.perf_counter() - t_parallel_0) * 1000
+        t0 = time.perf_counter()
+        query_embedding = self.store.embed_query(query_text) if (self.store and self.store.is_ready) else None
+        latencies["embedding"] = (time.perf_counter() - t0) * 1000
         self.tracker.record("embedding", latencies["embedding"])
 
         # --- Vector Search (pure LanceDB search, no embedding) ---
