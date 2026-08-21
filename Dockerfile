@@ -33,7 +33,7 @@ ENV HF_HOME=/app/models/hf_home
 
 # Pre-download FastEmbed ONNX model into cache during image build
 RUN mkdir -p /app/models/fastembed_cache /app/models/hf_home && \
-    python -c "from fastembed import TextEmbedding; TextEmbedding(model_name='sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2', cache_dir='/app/models/fastembed_cache')"
+    python -c "from fastembed import TextEmbedding; TextEmbedding(model_name='sentence-transformers/all-MiniLM-L6-v2', cache_dir='/app/models/fastembed_cache')"
 
 # Set offline mode AFTER model is downloaded and cached
 ENV HF_HUB_OFFLINE=1

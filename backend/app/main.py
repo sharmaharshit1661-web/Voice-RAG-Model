@@ -63,7 +63,7 @@ async def lifespan(app: FastAPI):
     logger.info("=" * 60)
 
     db_path = os.getenv("LANCEDB_PATH", "./data/lancedb")
-    distance_threshold = float(os.getenv("VECTOR_DISTANCE_THRESHOLD", "0.65"))
+    distance_threshold = float(os.getenv("VECTOR_DISTANCE_THRESHOLD", "0.80"))
 
     pipeline = RAGPipeline(db_path=db_path, distance_threshold=distance_threshold)
     pipeline.init_store()
@@ -192,7 +192,7 @@ async def health():
         "index_ready": index_ready,
         "index_loaded": index_ready,
         "indexed_chunks": row_count,
-        "embedding_model": os.getenv("EMBEDDING_MODEL", "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"),
+        "embedding_model": os.getenv("EMBEDDING_MODEL", "sentence-transformers/all-MiniLM-L6-v2"),
         "generation_model": os.getenv("GENERATION_MODEL", "groq/compound-mini"),
     }
 
@@ -211,13 +211,13 @@ async def warmup():
 async def config():
     """Return non-secret system configuration."""
     return {
-        "embedding_model": os.getenv("EMBEDDING_MODEL", "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"),
+        "embedding_model": os.getenv("EMBEDDING_MODEL", "sentence-transformers/all-MiniLM-L6-v2"),
         "generation_model": os.getenv("GENERATION_MODEL", "groq/compound-mini"),
         "reranker_model": os.getenv("RERANKER_MODEL", "BAAI/bge-reranker-base"),
         "active_chunking_strategy": os.getenv("ACTIVE_CHUNKING_STRATEGY", "sentence_window"),
         "retrieval_top_k": int(os.getenv("RETRIEVAL_TOP_K", "20")),
         "rerank_top_k": int(os.getenv("RERANK_TOP_K", "5")),
-        "vector_distance_threshold": float(os.getenv("VECTOR_DISTANCE_THRESHOLD", "0.65")),
+        "vector_distance_threshold": float(os.getenv("VECTOR_DISTANCE_THRESHOLD", "0.80")),
         "stt_model": os.getenv("SARVAM_STT_MODEL", "saaras:v3"),
         "target_languages": ["hi", "ta", "bn", "mr", "gu", "kn", "ml", "ne", "or", "pa", "sa", "te", "ur", "as"],
     }

@@ -267,7 +267,7 @@ class VectorStore:
         self.table_name = table_name
 
         # Store config for lazy model loading (defer heavy ONNX init to first query)
-        self._selected_model = model_name or os.getenv("EMBEDDING_MODEL", "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2")
+        self._selected_model = model_name or os.getenv("EMBEDDING_MODEL", "sentence-transformers/all-MiniLM-L6-v2")
         self._cache_dir = os.getenv("FASTEMBED_CACHE_PATH", "./models/fastembed_cache")
         self._onnx_threads = int(os.getenv("ONNX_THREADS", "1"))
         self._embedder = None  # Lazy loaded
@@ -530,7 +530,6 @@ def call_groq_llm(
                 ],
                 "temperature": temperature,
                 "max_tokens": max_tokens,
-                "response_format": {"type": "json_object"},
             }
 
             response = client.chat.completions.create(**kwargs)
@@ -1111,7 +1110,7 @@ class RAGPipeline:
     def __init__(
         self,
         db_path: str = "./data/lancedb",
-        distance_threshold: float = float(os.getenv("VECTOR_DISTANCE_THRESHOLD", "0.65")),
+        distance_threshold: float = float(os.getenv("VECTOR_DISTANCE_THRESHOLD", "0.80")),
     ):
         self.distance_threshold = distance_threshold
         self.guardrails = Guardrails()
