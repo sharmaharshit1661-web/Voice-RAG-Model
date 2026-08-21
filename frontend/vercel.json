@@ -3,7 +3,7 @@
   "outputDirectory": "dist",
   "framework": "vite",
   "rewrites": [
-    { "source": "/api/:path*", "destination": "https://voice-enabled-rag-model.sharmaharshit1661.workers.dev/:path*" },
+    { "source": "/api/:path*", "destination": "https://voice-rag-model-bay7.onrender.com/:path*" },
     { "source": "/(.*)", "destination": "/index.html" }
   ]
 }

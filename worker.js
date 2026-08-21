@@ -21,8 +21,8 @@ export default {
       });
     }
 
-    // Target Python backend URL (Render, Railway, or VPS)
-    const backendUrl = env.BACKEND_URL || "https://echorag-backend.onrender.com";
+    // Target Python backend URL (Render)
+    const backendUrl = env.BACKEND_URL || "https://voice-rag-model-bay7.onrender.com";
 
     // Detect API routes
     const apiPrefixes = ["/query", "/health", "/config", "/warmup", "/stats", "/api"];
