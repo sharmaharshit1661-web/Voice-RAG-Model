@@ -23,9 +23,6 @@ ENV HF_HOME=/app/models/hf_home
 RUN mkdir -p /app/models/fastembed_cache /app/models/hf_home && \
     python -c "from fastembed import TextEmbedding; TextEmbedding(model_name='sentence-transformers/all-MiniLM-L6-v2', cache_dir='/app/models/fastembed_cache')"
 
-# Set offline mode now that model is cached
-ENV HF_HUB_OFFLINE=1
-
 # Copy backend source code and pre-indexed LanceDB vector store
 COPY . .
 

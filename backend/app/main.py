@@ -95,6 +95,19 @@ app.add_middleware(
 )
 
 
+@app.exception_handler(Exception)
+async def global_exception_handler(request, exc):
+    import traceback
+    logger.error(f"Global unhandled exception on {request.url.path}: {exc}\n{traceback.format_exc()}")
+    from fastapi.responses import JSONResponse
+    resp = JSONResponse(
+        status_code=500,
+        content={"error": str(exc), "detail": "Internal pipeline error"},
+    )
+    resp.headers["Access-Control-Allow-Origin"] = "*"
+    return resp
+
+
 @router.post("/query/text", response_model=PipelineResult)
 async def text_query(request: TextQueryRequest):
     """Process a text query through the hybrid RAG pipeline."""
@@ -102,18 +115,32 @@ async def text_query(request: TextQueryRequest):
         raise HTTPException(status_code=503, detail="Vector index not loaded. Ingest data first.")
 
     target_lang = request.language or "auto"
-    # Embedding, LanceDB, and the synchronous provider SDK can block for tens of
-    # milliseconds.  Keep them off FastAPI's event loop so concurrent languages
-    # do not serialize behind one slow request.
-    result = await asyncio.to_thread(
-        pipeline.query,
-        request.query,
-        request.top_k or 5,
-        target_lang,
-    )
-    result.transcript = request.query
-    result.language_code = target_lang
-    return result
+    try:
+        result = await asyncio.to_thread(
+            pipeline.query,
+            request.query,
+            request.top_k or 5,
+            target_lang,
+        )
+        result.transcript = request.query
+        result.language_code = target_lang
+        return result
+    except Exception as e:
+        logger.error(f"Error executing text query '{request.query}': {e}")
+        import traceback
+        logger.error(traceback.format_exc())
+        return PipelineResult(
+            query=request.query,
+            transcript=request.query,
+            language_code=target_lang,
+            answer=f"An error occurred while generating the answer: {str(e)}",
+            refused=True,
+            refusal_reason="execution_error",
+            refusal_message=str(e),
+            citations=[],
+            confidence=0.0,
+            latencies={"total": 0.0},
+        )
 
 
 @router.post("/query/voice", response_model=PipelineResult)
@@ -201,9 +228,12 @@ async def health():
 async def warmup():
     """Explicit warmup endpoint called when frontend mounts in browser."""
     if pipeline and pipeline.store and pipeline.store.is_ready:
-        # Rapid parallel pre-warming
-        await asyncio.to_thread(pipeline.store.embed_query, "warmup")
-        return {"status": "warmed", "cached_queries": len(pipeline.cache._cache)}
+        try:
+            await asyncio.to_thread(pipeline.store.embed_query, "warmup")
+            return {"status": "warmed", "cached_queries": len(pipeline.cache._cache)}
+        except Exception as e:
+            logger.warning(f"Warmup pre-warming encountered: {e}")
+            return {"status": "warming", "detail": str(e)}
     return {"status": "not_ready"}
 
 
