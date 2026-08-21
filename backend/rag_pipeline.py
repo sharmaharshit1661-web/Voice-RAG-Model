@@ -490,11 +490,10 @@ Only set is_refusal=true if the query is explicitly harmful or malicious."""
 
 # Active production models supported on Groq API
 GROQ_MODELS = [
-    os.getenv("GENERATION_MODEL", "openai/gpt-oss-120b"),
-    "openai/gpt-oss-120b",
-    "qwen/qwen3.6-27b",
-    "openai/gpt-oss-20b",
+    os.getenv("GENERATION_MODEL", "groq/compound-mini"),
     "groq/compound-mini",
+    "openai/gpt-oss-120b",
+    "openai/gpt-oss-20b",
 ]
 
 
@@ -619,7 +618,7 @@ def generate_answer(
     query: str,
     chunks: list[dict] | None = None,
     language: str = "auto",
-    model: str = os.getenv("GENERATION_MODEL", "openai/gpt-oss-120b"),
+    model: str = os.getenv("GENERATION_MODEL", "groq/compound-mini"),
 ) -> RAGResponseSchema:
     """
     Generate a grounded or general intelligence answer with Pydantic structured output validation.
