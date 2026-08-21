@@ -49,9 +49,16 @@ EXPOSE 8000
 ENV PORT=8000
 ENV HOST=0.0.0.0
 
+# Memory optimization for 512MB RAM deployments (Render free tier)
+ENV ONNX_THREADS=1
+ENV ORT_GLOBAL_THREAD_POOL_SIZE=1
+ENV MALLOC_TRIM_THRESHOLD_=0
+ENV PYTHONUNBUFFERED=1
+ENV PYTHONDONTWRITEBYTECODE=1
+
 # Health check
-HEALTHCHECK --interval=30s --timeout=10s --start-period=15s --retries=3 \
+HEALTHCHECK --interval=30s --timeout=10s --start-period=30s --retries=3 \
   CMD curl -f http://localhost:${PORT:-8000}/health || exit 1
 
-# Start FastAPI server via Uvicorn (handles both API and built React SPA)
-CMD ["sh", "-c", "uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8000}"]
+# Start FastAPI server — single worker to minimize memory
+CMD ["sh", "-c", "uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8000} --workers 1 --limit-max-requests 1000"]

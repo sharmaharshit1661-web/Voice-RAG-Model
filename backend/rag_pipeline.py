@@ -268,11 +268,12 @@ class VectorStore:
 
         selected_model = model_name or os.getenv("EMBEDDING_MODEL", "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2")
         cache_dir = os.getenv("FASTEMBED_CACHE_PATH", "./models/fastembed_cache")
-        logger.info(f"Loading FastEmbed ONNX model: {selected_model} (cache: {cache_dir})")
+        onnx_threads = int(os.getenv("ONNX_THREADS", "1"))
+        logger.info(f"Loading FastEmbed ONNX model: {selected_model} (cache: {cache_dir}, threads: {onnx_threads})")
         try:
-            self._embedder = TextEmbedding(model_name=selected_model, cache_dir=cache_dir, local_files_only=True)
+            self._embedder = TextEmbedding(model_name=selected_model, cache_dir=cache_dir, local_files_only=True, threads=onnx_threads)
         except Exception:
-            self._embedder = TextEmbedding(model_name=selected_model, cache_dir=cache_dir)
+            self._embedder = TextEmbedding(model_name=selected_model, cache_dir=cache_dir, threads=onnx_threads)
 
         os.makedirs(db_path, exist_ok=True)
         self._db = lancedb.connect(db_path)
