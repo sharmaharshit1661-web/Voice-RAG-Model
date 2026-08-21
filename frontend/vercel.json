@@ -4,6 +4,11 @@
   "framework": "vite",
   "rewrites": [
     { "source": "/api/:path*", "destination": "https://voice-enabled-rag-model.sharmaharshit1661.workers.dev/:path*" },
-    { "source": "/(.*)", "destination": "/index.html" }
+    { "source": "/query/:path*", "destination": "https://voice-enabled-rag-model.sharmaharshit1661.workers.dev/query/:path*" },
+    { "source": "/health", "destination": "https://voice-enabled-rag-model.sharmaharshit1661.workers.dev/health" },
+    { "source": "/config", "destination": "https://voice-enabled-rag-model.sharmaharshit1661.workers.dev/config" },
+    { "source": "/warmup", "destination": "https://voice-enabled-rag-model.sharmaharshit1661.workers.dev/warmup" },
+    { "source": "/stats", "destination": "https://voice-enabled-rag-model.sharmaharshit1661.workers.dev/stats" },
+    { "source": "/((?!_vercel|assets|icons.svg|favicon.svg).*)", "destination": "/index.html" }
   ]
 }

@@ -21,7 +21,6 @@ env/
 data/indices/
 data/corpus/
 data/logs/
-data/lancedb/
 data/output/
 data/*.wav
 
