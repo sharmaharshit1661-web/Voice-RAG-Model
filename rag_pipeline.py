@@ -289,6 +289,7 @@ class VectorStore:
         from fastembed import TextEmbedding
         logger.info(f"Loading FastEmbed ONNX model: {self._selected_model} (cache: {self._cache_dir}, threads: {self._onnx_threads})")
         providers = [("CPUExecutionProvider", {"arena_extend_strategy": "kSameAsRequested"})]
+        extra_opts = {"enable_cpu_mem_arena": False}
         try:
             self._embedder = TextEmbedding(
                 model_name=self._selected_model,
@@ -296,6 +297,7 @@ class VectorStore:
                 local_files_only=True,
                 threads=self._onnx_threads,
                 providers=providers,
+                extra_session_options=extra_opts,
             )
         except Exception:
             self._embedder = TextEmbedding(
@@ -303,9 +305,10 @@ class VectorStore:
                 cache_dir=self._cache_dir,
                 threads=self._onnx_threads,
                 providers=providers,
+                extra_session_options=extra_opts,
             )
         gc.collect()
-        logger.info("✅ ONNX embedding model loaded.")
+        logger.info("✅ ONNX embedding model loaded with memory arena disabled.")
 
     @property
     def is_ready(self) -> bool:

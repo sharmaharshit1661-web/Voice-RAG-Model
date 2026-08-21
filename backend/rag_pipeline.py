@@ -289,6 +289,7 @@ class VectorStore:
         from fastembed import TextEmbedding
         logger.info(f"Loading FastEmbed ONNX model: {self._selected_model} (cache: {self._cache_dir}, threads: {self._onnx_threads})")
         providers = [("CPUExecutionProvider", {"arena_extend_strategy": "kSameAsRequested"})]
+        extra_opts = {"enable_cpu_mem_arena": False}
         try:
             self._embedder = TextEmbedding(
                 model_name=self._selected_model,
@@ -296,6 +297,7 @@ class VectorStore:
                 local_files_only=True,
                 threads=self._onnx_threads,
                 providers=providers,
+                extra_session_options=extra_opts,
             )
         except Exception:
             self._embedder = TextEmbedding(
@@ -303,9 +305,10 @@ class VectorStore:
                 cache_dir=self._cache_dir,
                 threads=self._onnx_threads,
                 providers=providers,
+                extra_session_options=extra_opts,
             )
         gc.collect()
-        logger.info("✅ ONNX embedding model loaded.")
+        logger.info("✅ ONNX embedding model loaded with memory arena disabled.")
 
     @property
     def is_ready(self) -> bool:
@@ -496,7 +499,7 @@ def call_groq_llm(
     model: str | None = None,
     api_key: str | None = None,
     temperature: float = 0.1,
-    max_tokens: int = int(os.getenv("GENERATION_MAX_TOKENS", "160")),
+    max_tokens: int = int(os.getenv("GENERATION_MAX_TOKENS", "500")),
 ) -> str:
     """
     Call Groq LLM with automatic model failover and retries.
@@ -506,7 +509,7 @@ def call_groq_llm(
     client = _get_groq_client()
     
     # Try models in order: requested -> fast instant -> fallback
-    target_model = model or os.getenv("GENERATION_MODEL", "groq/compound")
+    target_model = model or os.getenv("GENERATION_MODEL", "openai/gpt-oss-120b")
     models_to_try = [target_model]
     for m in GROQ_MODELS:
         if m not in models_to_try:
@@ -523,10 +526,8 @@ def call_groq_llm(
                 ],
                 "temperature": temperature,
                 "max_tokens": max_tokens,
+                "response_format": {"type": "json_object"},
             }
-            # Only specify json_object for models that explicitly support the parameter
-            if any(k in m for k in ["compound", "llama-3"]):
-                kwargs["response_format"] = {"type": "json_object"}
 
             response = client.chat.completions.create(**kwargs)
             return response.choices[0].message.content
@@ -674,22 +675,24 @@ def generate_answer(
     try:
         raw_response = call_groq_llm(prompt, model=model)
 
-        # Parse and validate with Pydantic (handling thinking tags or markdown code blocks)
+        # Parse and validate with Pydantic (handling markdown code blocks or thinking tags)
         try:
             clean_text = raw_response.strip()
-            # Extract JSON substring if wrapped in markdown code blocks or thinking tags
+            if clean_text.startswith("```"):
+                clean_text = re.sub(r'^```(?:json)?\s*', '', clean_text)
+                clean_text = re.sub(r'\s*```$', '', clean_text)
+
             json_match = re.search(r'\{.*\}', clean_text, re.DOTALL)
             if json_match:
                 clean_text = json_match.group(0)
-            
+
             try:
                 data = json.loads(clean_text)
                 result = RAGResponseSchema(**data)
             except Exception:
-                # Regex extract answer string if json.loads failed on minor punctuation
-                ans_match = re.search(r'"answer"\s*:\s*"([^"]+)"', clean_text)
+                ans_match = re.search(r'"answer"\s*:\s*"((?:[^"\\]|\\.)*)"', clean_text)
                 if ans_match:
-                    ans_text = ans_match.group(1)
+                    ans_text = ans_match.group(1).replace('\\"', '"').replace('\\n', ' ')
                     result = RAGResponseSchema(
                         answer=ans_text,
                         citations=[c['id'] for c in chunks[:3]] if chunks else [],
@@ -698,6 +701,8 @@ def generate_answer(
                 else:
                     clean_ans = re.sub(r'<think>.*?</think>', '', raw_response, flags=re.DOTALL).strip()
                     clean_ans = re.sub(r'```(?:json)?|```', '', clean_ans).strip()
+                    clean_ans = re.sub(r'^\s*\{\s*"answer"\s*:\s*', '', clean_ans)
+                    clean_ans = re.sub(r'\s*\}?\s*$', '', clean_ans).strip('"')
                     result = RAGResponseSchema(
                         answer=clean_ans or raw_response,
                         citations=[c['id'] for c in chunks[:3]] if chunks else [],
