@@ -2,22 +2,64 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { Analytics } from '@vercel/analytics/react'
 import './index.css'
 
-const API_BASE = (import.meta.env.VITE_API_BASE || (typeof window !== 'undefined' && window.location.port === '5173' ? 'http://localhost:8000' : '/api')).replace(/\/+$/, '')
+const API_BASE = (
+  import.meta.env.VITE_API_BASE ||
+  (typeof window !== 'undefined' && (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1')
+    ? 'http://localhost:8000'
+    : 'https://voice-rag-model-bay7.onrender.com')
+).replace(/\/+$/, '')
+
+function blobToBase64(blob) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onloadend = () => {
+      const dataUrl = reader.result
+      if (typeof dataUrl === 'string') {
+        const parts = dataUrl.split(',')
+        resolve(parts.length > 1 ? parts[1] : parts[0])
+      } else {
+        reject(new Error('Failed to encode audio'))
+      }
+    }
+    reader.onerror = reject
+    reader.readAsDataURL(blob)
+  })
+}
 
 async function postText(query, language) {
-  const response = await fetch(`${API_BASE}/query/text`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ query, language }) })
-  if (!response.ok) throw new Error(`API error: ${response.status}`)
+  const response = await fetch(`${API_BASE}/query/text`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ query, language }),
+  })
+  if (!response.ok) {
+    const text = await response.text().catch(() => '')
+    throw new Error(`API error ${response.status}: ${text || response.statusText}`)
+  }
   return response.json()
 }
+
 async function postVoice(blob, language) {
-  const bytes = new Uint8Array(await blob.arrayBuffer())
-  const audio = btoa(bytes.reduce((value, byte) => value + String.fromCharCode(byte), ''))
-  const response = await fetch(`${API_BASE}/query/voice`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ audio_base64: audio, language_hint: 'auto', response_language: language }) })
-  if (!response.ok) throw new Error(`API error: ${response.status}`)
+  const audio = await blobToBase64(blob)
+  const response = await fetch(`${API_BASE}/query/voice`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ audio_base64: audio, language_hint: 'auto', response_language: language }),
+  })
+  if (!response.ok) {
+    const text = await response.text().catch(() => '')
+    throw new Error(`API error ${response.status}: ${text || response.statusText}`)
+  }
   return response.json()
 }
+
 async function getConfig() {
-  try { const response = await fetch(`${API_BASE}/config`); return response.ok ? response.json() : null } catch { return null }
+  try {
+    const response = await fetch(`${API_BASE}/config`)
+    return response.ok ? response.json() : null
+  } catch {
+    return null
+  }
 }
 
 const languages = [
